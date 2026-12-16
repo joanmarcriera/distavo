@@ -509,4 +509,270 @@ final class LongRecordingTests: XCTestCase {
         XCTAssertEqual(state.setAsideInterrupted(), [])
         XCTAssertFalse(state.isFailed("in-flight"))
     }
+
+    // MARK: Speakers across parts, by voice
+
+    /// A unit vector along axis `i` of 8, tilted by `tilt` towards axis `j` (the fake voices: 0 = Anna, 1 = Bruno...).
+    private static func voice(_ i: Int, tilt: Float = 0, towards j: Int = 7) -> [Float] {
+        var out = [Float](repeating: 0, count: 8)
+        out[i] = 1; out[j] += tilt
+        return out
+    }
+    private func v(_ i: Int, _ tilt: Float = 0, _ j: Int = 7) -> [Float] { Self.voice(i, tilt: tilt, towards: j) }
+    private func ps(_ part: Int, _ label: String, _ talk: Double, _ voice: [Float]?) -> LongRecording.PartSpeaker {
+        .init(part: part, label: label, talk: talk, voice: voice)
+    }
+
+    func testTwoPeopleWhoSwapTalkTimeRankKeepTheirLabels() {
+        // The diariser's own labels are arbitrary per part; Bruno out-talks Anna in parts 1 and 3.
+        let join = LongRecording.joinSpeakers([
+            ps(0, "SPEAKER_00", 100, v(0, 0.1, 7)), ps(0, "SPEAKER_01", 50, v(1, 0.1, 7)),
+            ps(1, "SPEAKER_00", 120, v(1, 0.2, 6)), ps(1, "SPEAKER_01", 30, v(0, 0.2, 6)),
+            ps(2, "SPEAKER_01", 90, v(0, 0.1, 5)), ps(2, "SPEAKER_00", 20, v(1, 0.1, 5)),
+            ps(3, "SPEAKER_00", 80, v(1, 0.2, 4)), ps(3, "SPEAKER_01", 10, v(0, 0.2, 4))])
+        XCTAssertEqual(join.count, 2)
+        // Bruno spoke 270 s in all, Anna 230 s: numbered by talk time over the whole recording.
+        let anna = [join.labels[0]?["SPEAKER_00"], join.labels[1]?["SPEAKER_01"], join.labels[2]?["SPEAKER_01"], join.labels[3]?["SPEAKER_01"]]
+        let bruno = [join.labels[0]?["SPEAKER_01"], join.labels[1]?["SPEAKER_00"], join.labels[2]?["SPEAKER_00"], join.labels[3]?["SPEAKER_00"]]
+        XCTAssertEqual(anna, [String?](repeating: "SPEAKER_01", count: 4))
+        XCTAssertEqual(bruno, [String?](repeating: "SPEAKER_00", count: 4))
+    }
+
+    func testAPersonAbsentFromAPartAndANewPersonInPartThree() {
+        let join = LongRecording.joinSpeakers([
+            ps(0, "SPEAKER_00", 100, v(0, 0, 7)), ps(0, "SPEAKER_01", 60, v(1, 0, 7)),
+            ps(1, "SPEAKER_00", 90, v(1, 0.2, 7)),                                       // Anna says nothing
+            ps(2, "SPEAKER_00", 40, v(2, 0, 7)), ps(2, "SPEAKER_01", 30, v(0, 0.2, 7)),   // Carla is new
+            ps(2, "SPEAKER_02", 20, v(1, 0.1, 7))])
+        XCTAssertEqual(join.count, 3)
+        XCTAssertEqual(join.labels[0]?["SPEAKER_00"], join.labels[2]?["SPEAKER_01"], "Anna is back under her label")
+        XCTAssertEqual(join.labels[0]?["SPEAKER_01"], join.labels[1]?["SPEAKER_00"])
+        XCTAssertEqual(join.labels[1]?["SPEAKER_00"], join.labels[2]?["SPEAKER_02"])
+        XCTAssertEqual(join.labels[2]?["SPEAKER_00"], "SPEAKER_02", "the new person has the third label (least talk)")
+        XCTAssertEqual(join.labels[1]?["SPEAKER_00"], "SPEAKER_00", "Bruno: 170 s, the most")
+    }
+
+    func testTwoSpeakersOfOnePartNeverShareALabel() {
+        // Part 2: the diariser split one voice in two (or two similar voices): only the closer one joins.
+        let join = LongRecording.joinSpeakers([
+            ps(0, "SPEAKER_00", 100, v(0, 0, 7)),
+            ps(1, "SPEAKER_00", 50, v(0, 0.3, 7)), ps(1, "SPEAKER_01", 40, v(0, 0.1, 7))])
+        XCTAssertEqual(join.count, 2)
+        XCTAssertEqual(join.labels[1]?["SPEAKER_01"], join.labels[0]?["SPEAKER_00"], "the better score keeps the label")
+        XCTAssertNotEqual(join.labels[1]?["SPEAKER_00"], join.labels[1]?["SPEAKER_01"])
+        // And within any part of any join the labels are distinct.
+        for (_, map) in join.labels { XCTAssertEqual(Set(map.values).count, map.count) }
+    }
+
+    func testAnUnsureOrUnsampledSpeakerGetsALabelOfTheirOwn() {
+        var between = [Float](repeating: 0, count: 8); between[0] = 1; between[1] = 1   // 0.71 to both: inside the margin
+        var far = [Float](repeating: 0, count: 8); far[0] = 1; far[3] = 1.5             // 0.55 to Anna: under the threshold
+        let join = LongRecording.joinSpeakers([
+            ps(0, "SPEAKER_00", 100, v(0, 0, 7)), ps(0, "SPEAKER_01", 60, v(1, 0, 7)),
+            ps(1, "SPEAKER_00", 50, between), ps(1, "SPEAKER_01", 40, far), ps(1, "SPEAKER_02", 3, nil)])
+        XCTAssertEqual(join.count, 5, "nobody was joined on a doubt")
+        XCTAssertEqual(Set(join.labels[1]!.values).intersection(Set(join.labels[0]!.values)), [])
+    }
+
+    func testStitchWithoutAJoinIsTheTalkTimeNumberingAndSaysSo() {
+        let p0 = LongRecording.Part(index: 0, start: 0, end: 1800, isSilent: false)
+        let p1 = LongRecording.Part(index: 1, start: 1800, end: 3600, isSilent: false)
+        let outcomes: [LongRecording.PartOutcome] = [
+            .init(part: p0, result: ["segments": [["text": "a", "start": 0.0, "end": 30.0, "speaker": "SPEAKER_01"],
+                                                  ["text": "b", "start": 31.0, "end": 41.0, "speaker": "SPEAKER_00"]]]),
+            .init(part: p1, result: ["segments": [["text": "a", "start": 0.0, "end": 10.0, "speaker": "SPEAKER_01"],
+                                                  ["text": "b", "start": 11.0, "end": 51.0, "speaker": "SPEAKER_00"]]])]
+        let plain = LongRecording.stitch(outcomes)
+        XCTAssertEqual((plain["segments"] as! [[String: Any]]).map { $0["speaker"] as? String },
+                       ["SPEAKER_00", "SPEAKER_01", "SPEAKER_01", "SPEAKER_00"], "per part, the main talker is SPEAKER_00")
+        XCTAssertEqual(plain[LongRecording.notesKey] as? [String],
+                       ["This recording is longer than 90 minutes, so it was transcribed in 2 parts of about 30 minutes. "
+                        + "Speaker labels are matched between parts by how much each person spoke and can swap at a part boundary."],
+                       "the line of before the voice join, byte for byte")
+        XCTAssertNil(plain[LongRecording.partSpeakersKey])
+
+        let join = LongRecording.joinSpeakers([ps(0, "SPEAKER_01", 30, v(0)), ps(0, "SPEAKER_00", 10, v(1)),
+                                               ps(1, "SPEAKER_01", 10, v(0)), ps(1, "SPEAKER_00", 40, v(1))])
+        let joined = LongRecording.stitch(outcomes, speakers: join)
+        XCTAssertEqual((joined["segments"] as! [[String: Any]]).map { $0["speaker"] as? String },
+                       ["SPEAKER_01", "SPEAKER_00", "SPEAKER_01", "SPEAKER_00"], "a is one label, b the other (b spoke 50 s of 90)")
+        XCTAssertTrue((joined[LongRecording.notesKey] as! [String])[0].contains("matched between parts by voice"))
+        XCTAssertEqual(joined[LongRecording.partSpeakersKey] as? [[String]], [["SPEAKER_00", "SPEAKER_01"], ["SPEAKER_00", "SPEAKER_01"]])
+    }
+
+    /// Engine for the voice tests: in every part Anna speaks 30 s from 0:10 and Bruno from 0:50, for 10 s in
+    /// odd-numbered parts and 40 s in even-numbered ones (so the talk-time rank swaps at every boundary).
+    /// The part's own labels are always Anna = SPEAKER_01, Bruno = SPEAKER_00.
+    private func twoPeopleEngine(retryOnPart: Int? = nil) -> (URL, TranscribeConfig) async throws -> [String: Any] {
+        { url, _ in
+            let name = url.deletingPathExtension().lastPathComponent
+            let n = Int(name.suffix(2)) ?? 0
+            if n == retryOnPart { throw RetryableDependencyError("model still downloading") }
+            return ["engine": "Fake", "segments": [
+                ["text": "Anna speaking in part \(n)." + TestTemp.talk, "start": 10.0, "end": 40.0, "speaker": "SPEAKER_01"],
+                ["text": "Bruno speaking in part \(n)." + TestTemp.talk, "start": 50.0, "end": n % 2 == 1 ? 60.0 : 90.0, "speaker": "SPEAKER_00"]]]
+        }
+    }
+
+    /// Counts the engine calls and remembers the keys it was asked for.
+    private final class VoiceCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [[String]] = []
+        func add(_ keys: [String]) { lock.lock(); asked.append(keys); lock.unlock() }
+        var all: [[String]] { lock.lock(); defer { lock.unlock() }; return asked }
+    }
+
+    /// The fake voice engine: whoever speaks at that offset of its part (Anna before 0:45, Bruno after), found
+    /// from the work WAV alone, whatever the label asked for.
+    private func twoPeopleVoices(_ calls: VoiceCalls, working: Bool = true) -> VoiceRecognition.Embed {
+        { audio, ranges in
+            calls.add(ranges.keys.sorted())
+            guard working else { return [:] }
+            let parts = LongRecording.plan(wav: audio)
+            var out: [String: [Float]] = [:]
+            for (key, list) in ranges {
+                guard let at = list.first?.lowerBound, let part = parts.last(where: { $0.start <= at }) else { continue }
+                out[key] = LongRecordingTests.voice(at - part.start < 45 ? 0 : 1, tilt: 0.05 * Float(part.index), towards: 7)
+            }
+            return out
+        }
+    }
+
+    /// (who the text says, label) for every segment of the timed transcript.
+    private func whoIsWho(_ fx: Fixture, _ r: ProcessResult) throws -> [String: Set<String>] {
+        let timed = try XCTUnwrap(TranscriptSegments.load(workDir: fx.work, base: r.base))
+        var out: [String: Set<String>] = [:]
+        for s in timed.segments { out[String(s.text.prefix(while: { $0 != " " })), default: []].insert(s.speaker ?? "-") }
+        return out
+    }
+
+    func testWithTheVoiceSeamALabelIsOnePersonThroughTheRecording() async throws {
+        let fx = try makeFixture95(name: "voices.wav")
+        defer { try? FileManager.default.removeItem(at: fx.root) }
+        let calls = VoiceCalls()
+        var d = deps(twoPeopleEngine())
+        d.voiceEmbeddings = twoPeopleVoices(calls)
+        let r = await Pipeline.processOne(path: fx.source, config: fx.config, deps: d, stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r.status, .done, r.message ?? "")
+        // Anna: 4 x 30 s = 120 s; Bruno: 10 + 40 + 10 + 40 = 100 s.
+        XCTAssertEqual(try whoIsWho(fx, r), ["Anna": ["SPEAKER_00"], "Bruno": ["SPEAKER_01"]])
+        XCTAssertEqual(calls.all.count, 1, "one engine call for the join; voice_profiles is off, so no naming pass")
+        XCTAssertEqual(calls.all.first?.count, 8, "two speakers in each of four parts")
+        let note = try String(contentsOf: XCTUnwrap(r.notePath), encoding: .utf8)
+        XCTAssertTrue(note.contains("matched between parts by voice"), note)
+        XCTAssertFalse(note.contains("can swap at a part boundary"), note)
+    }
+
+    func testWithoutTheSeamOrWithoutSamplesTheNumberingIsByTalkTimeAsBefore() async throws {
+        var seen: [[String: Set<String>]] = []
+        for mode in ["no seam", "no samples", "model not downloaded"] {
+            let fx = try makeFixture95(name: "talk.wav")
+            defer { try? FileManager.default.removeItem(at: fx.root) }
+            let calls = VoiceCalls()
+            var d = deps(twoPeopleEngine())
+            if mode == "no samples" { d.voiceEmbeddings = twoPeopleVoices(calls, working: false) }
+            if mode == "model not downloaded" {
+                d.voiceEmbeddings = twoPeopleVoices(calls)
+                d.voiceModelReady = { false }
+            }
+            let r = await Pipeline.processOne(path: fx.source, config: fx.config, deps: d, stableChecks: 1, stableDelay: 0)
+            XCTAssertEqual(r.status, .done, r.message ?? "")
+            seen.append(try whoIsWho(fx, r))
+            XCTAssertEqual(calls.all.count, mode == "no samples" ? 1 : 0, mode)
+            let note = try String(contentsOf: XCTUnwrap(r.notePath), encoding: .utf8)
+            XCTAssertTrue(note.contains("matched between parts by how much each person spoke and can swap at a part boundary."), mode)
+            XCTAssertFalse(note.contains("by voice"), mode)
+        }
+        // What the footer warns of: each of them is SPEAKER_00 in the parts where they spoke most.
+        XCTAssertEqual(seen[0], ["Anna": ["SPEAKER_00", "SPEAKER_01"], "Bruno": ["SPEAKER_00", "SPEAKER_01"]])
+        XCTAssertEqual(seen[1], seen[0])
+        XCTAssertEqual(seen[2], seen[0])
+    }
+
+    func testAResumedRunGivesTheLabelsOfAFreshRunAndCachesNoVoice() async throws {
+        let fresh = try makeFixture95(name: "resumed.wav")
+        defer { try? FileManager.default.removeItem(at: fresh.root) }
+        var d = deps(twoPeopleEngine())
+        d.voiceEmbeddings = twoPeopleVoices(VoiceCalls())
+        let whole = await Pipeline.processOne(path: fresh.source, config: fresh.config, deps: d, stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(whole.status, .done, whole.message ?? "")
+
+        let fx = try makeFixture95(name: "resumed.wav")
+        defer { try? FileManager.default.removeItem(at: fx.root) }
+        let calls = VoiceCalls()
+        var stopping = deps(twoPeopleEngine(retryOnPart: 3))
+        stopping.voiceEmbeddings = twoPeopleVoices(calls)
+        let r1 = await Pipeline.processOne(path: fx.source, config: fx.config, deps: stopping, stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r1.status, .deferred, r1.message ?? "")
+        XCTAssertEqual(calls.all.count, 0, "no voice is sampled before every part is in hand")
+        let caches = try FileManager.default.contentsOfDirectory(atPath: fx.work.path).filter { $0.contains(".part-") }.sorted()
+        XCTAssertEqual(caches, ["resumed.part-01.json", "resumed.part-02.json"])
+        for name in caches {
+            let env = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fx.work.appendingPathComponent(name))) as? [String: Any])
+            XCTAssertEqual(Set(env.keys), ["wav_size", "wav_modified", "settings", "start", "end", "result"])
+            XCTAssertEqual(Set((env["result"] as? [String: Any] ?? [:]).keys), ["engine", "segments"], "the engine result, nothing about a voice")
+        }
+        try DistavoState.Store(stateDir: fx.work.appendingPathComponent(".state"), notesDir: fx.notes).retryFailed()
+        var again = deps(twoPeopleEngine())
+        again.voiceEmbeddings = twoPeopleVoices(calls)
+        let r2 = await Pipeline.processOne(path: fx.source, config: fx.config, deps: again, stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r2.status, .done, r2.message ?? "")
+        let a = try XCTUnwrap(TranscriptSegments.load(workDir: fresh.work, base: whole.base))
+        let b = try XCTUnwrap(TranscriptSegments.load(workDir: fx.work, base: r2.base))
+        XCTAssertEqual(a.segments.map { "\($0.speaker ?? "-"): \($0.text)" }, b.segments.map { "\($0.speaker ?? "-"): \($0.text)" })
+        XCTAssertEqual(try whoIsWho(fx, r2), ["Anna": ["SPEAKER_00"], "Bruno": ["SPEAKER_01"]])
+    }
+
+    func testARememberedVoiceNamesItsPersonInEveryPartAndNobodyElse() async throws {
+        let fx = try makeFixture95(name: "named.wav")
+        defer { try? FileManager.default.removeItem(at: fx.root) }
+        let support = fx.root.appendingPathComponent("support")
+        var store = VoiceProfileStore(model: VoiceProfileStore.builtInModel)
+        // Bruno is remembered: the second-most-talkative of half the parts, the most talkative of the others.
+        store.enrol(name: "Bruno Vidal", sample: Self.voice(1))
+        try store.save(supportDir: support)
+        var cfg = fx.config
+        cfg.transcribe.voiceProfiles = true
+        let calls = VoiceCalls()
+        var d = deps(twoPeopleEngine())
+        d.voiceProfilesDir = support
+        // Join: keys are part|label. Naming: keys are the stitched labels, sampled over the whole recording.
+        let byPart = twoPeopleVoices(calls)
+        d.voiceEmbeddings = { audio, ranges in
+            if ranges.keys.contains(where: { $0.contains("|") }) { return await byPart(audio, ranges) }
+            calls.add(ranges.keys.sorted())
+            return ["SPEAKER_00": Self.voice(0, tilt: 0.1), "SPEAKER_01": Self.voice(1, tilt: 0.1)]
+        }
+        let r = await Pipeline.processOne(path: fx.source, config: cfg, deps: d, stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r.status, .done, r.message ?? "")
+        XCTAssertEqual(try whoIsWho(fx, r), ["Anna": ["SPEAKER_00"], "Bruno": ["Bruno Vidal"]])
+        XCTAssertEqual(calls.all.last, ["SPEAKER_00", "SPEAKER_01"], "the naming pass samples the joined labels")
+    }
+
+    func testARememberedNameCanGoToTwoLabelsThatNeverMetButNotToTwoOfOnePart() async throws {
+        let support = TestTemp.root.appendingPathComponent("distavo-long-voice-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: support) }
+        var store = VoiceProfileStore(model: "m")
+        store.enrol(name: "Anna Puig", sample: Self.voice(0))
+        try store.save(supportDir: support)
+        // The join left Anna under SPEAKER_00 (part 1) and SPEAKER_02 (part 2); SPEAKER_01 sounds a little like her.
+        let result: [String: Any] = ["segments": [
+            ["text": "one" + TestTemp.talk, "start": 0.0, "end": 30.0, "speaker": "SPEAKER_00"],
+            ["text": "two" + TestTemp.talk, "start": 31.0, "end": 61.0, "speaker": "SPEAKER_01"],
+            ["text": "three" + TestTemp.talk, "start": 1800.0, "end": 1830.0, "speaker": "SPEAKER_02"]]]
+        let embed: VoiceRecognition.Embed = { _, _ in
+            ["SPEAKER_00": Self.voice(0, tilt: 0.1), "SPEAKER_01": Self.voice(0, tilt: 0.9), "SPEAKER_02": Self.voice(0, tilt: 0.2)]
+        }
+        func speakers(_ together: [[String]]?) async -> [String?] {
+            let out = await VoiceRecognition.relabel(result: result, audio: URL(fileURLWithPath: "/dev/null"), supportDir: support,
+                                                     model: "m", together: together, embed: embed)
+            return (out.result["segments"] as! [[String: Any]]).map { $0["speaker"] as? String }
+        }
+        let whole = await speakers(nil)
+        XCTAssertEqual(whole, ["Anna Puig", "SPEAKER_01", "SPEAKER_02"], "a recording in one piece: one speaker per name, as before")
+        let parts = await speakers([["SPEAKER_00", "SPEAKER_01"], ["SPEAKER_02"]])
+        XCTAssertEqual(parts, ["Anna Puig", "SPEAKER_01", "Anna Puig"])
+        let samePart = await speakers([["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"]])
+        XCTAssertEqual(samePart, ["Anna Puig", "SPEAKER_01", "SPEAKER_02"])
+    }
 }

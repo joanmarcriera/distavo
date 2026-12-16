@@ -37,6 +37,22 @@ final class QuickNotesModel: ObservableObject {
     /// What was typed in People for the recording that just ended (read by the stop path, then cleared).
     private(set) var lastPeople = ""
 
+    /// The "[ ]" points of this recording that were heard so far, as `PointsToCover.key`s: ticked in this panel only
+    /// (it is hidden from screen sharing; the Live Assist panel is not, so it shows nothing about points). Set by
+    /// the live assist controller while live text runs; empty otherwise, and the panel is then exactly as before.
+    @Published private(set) var heardPoints: Set<String> = []
+
+    func setHeardPoints(_ keys: Set<String>) { if keys != heardPoints { heardPoints = keys } }
+
+    /// True when `text` is a "[ ]" point that has been heard.
+    func isHeard(_ text: String) -> Bool {
+        guard !heardPoints.isEmpty, let point = PointsToCover.point(fromTyped: text) else { return false }
+        return heardPoints.contains(PointsToCover.key(point))
+    }
+
+    /// The typed notes as the sidecar and the prompt see them; the one source of the points for the note and the ticks.
+    var pad: ScratchpadNotes { snapshot() }
+
     /// "Mark key moment" button in the panel (Vikunja #2950); set by the capture controller.
     var onMarkKeyMoment: (() -> Void)?
 
@@ -49,7 +65,7 @@ final class QuickNotesModel: ObservableObject {
     func begin(workDir: URL, base: String, startedAt: Date) {
         end()
         self.workDir = workDir; self.base = base; self.startedAt = startedAt
-        items = []; draft = ""; objectiveDraft = ""; people = ""; lastPeople = ""; isActive = true
+        items = []; draft = ""; objectiveDraft = ""; people = ""; lastPeople = ""; isActive = true; heardPoints = []
     }
 
     /// An objective for this meeting: a must-include line, so the note says what the meeting did about it.
@@ -212,8 +228,14 @@ private struct QuickNotesView: View {
                         HStack(spacing: 6) {
                             Text(ScratchpadNotes.timestamp(item.offsetSeconds))
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            if model.isHeard(item.text) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                                    .help("Heard in the call (matched by keyword)")
+                                    .accessibilityLabel("Heard")
+                            }
                             TextField("", text: Binding(get: { item.text }, set: { model.setText(item.id, $0) }))
                                 .textFieldStyle(.plain)
+                                .foregroundStyle(model.isHeard(item.text) ? Color.secondary : Color.primary)
                             Button { model.toggleFlag(item.id) } label: {
                                 Image(systemName: item.flagged ? "star.fill" : "star")
                                     .foregroundStyle(item.flagged ? Color.yellow : Color.secondary)

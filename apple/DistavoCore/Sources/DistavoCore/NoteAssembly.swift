@@ -2,13 +2,17 @@ import Foundation
 
 // Assembles the final note text from the summary body (Vikunja #2954):
 //
-//     frontmatter, model body (with ## Highlights), ## Key moments, ## Tracked terms, provenance footer
+//     frontmatter, model body (with ## Highlights), ## Key moments, ## Tracked terms,
+//     ## Questions asked, ## Points to cover, ## Conversation statistics, provenance footer
 //     (the body handed in already includes Highlights and Key moments; each section appears once)
 //
 // Used by `Pipeline.processOne` and `Pipeline.regenerate`. With `NotesConfig` at its
 // defaults (everything off / empty) `assemble` returns exactly `body + footer`, so an
 // existing user's notes are byte-identical to before. The validator runs on the summary
-// BEFORE this, so frontmatter and the tracked-terms list never count towards (or trip) it.
+// BEFORE this, so frontmatter, the tracked-terms list and the three conversation sections (`QuestionsAsked`,
+// `PointsToCover`, `ConversationStats`, each behind its own `notes` key and computed here from `segments`; the
+// points come from the owner's Quick Notes, `scratchpad`) never count towards (or trip) it. A recording without
+// timed segments gets none of the conversation sections.
 
 public enum NoteAssembly {
 
@@ -34,12 +38,22 @@ public enum NoteAssembly {
         /// Calendar attendee names (#2946): data for the frontmatter `attendees:` list, whether or
         /// not the owner confirmed them (they never reach the prompt through this path).
         public var calendarAttendees: [String]
+        /// The timed transcript for `## Questions asked` and `## Conversation statistics`; nil = neither section.
+        public var segments: TranscriptSegments?
+        /// The configured `note_owner` and the resolved owner speaker label, for the "(you)" mark of a question.
+        public var noteOwner: String
+        public var ownerSpeaker: String?
+        /// The owner's Quick Notes, for `## Points to cover` (its "[ ]" lines); nil = none typed.
+        public var scratchpad: ScratchpadNotes?
 
         public init(body: String, footer: String = "", title: String? = nil, llmTags: [String] = [],
                     turns: [TrackedTerms.Turn] = [], meetingDate: Date? = nil, participants: String? = nil,
                     sourceName: String? = nil, durationSeconds: Double? = nil, templateID: String? = nil,
                     languageCode: String? = nil, existingNote: String? = nil,
-                    calendarAttendees: [String] = []) {
+                    calendarAttendees: [String] = [], segments: TranscriptSegments? = nil,
+                    noteOwner: String = "", ownerSpeaker: String? = nil, scratchpad: ScratchpadNotes? = nil) {
+            self.scratchpad = scratchpad
+            self.segments = segments; self.noteOwner = noteOwner; self.ownerSpeaker = ownerSpeaker
             self.calendarAttendees = calendarAttendees
             self.body = body; self.footer = footer; self.title = title; self.llmTags = llmTags
             self.turns = turns; self.meetingDate = meetingDate; self.participants = participants
@@ -51,7 +65,20 @@ public enum NoteAssembly {
     public static func assemble(_ i: Inputs, notes: NotesConfig, timeZone: TimeZone = .current) -> String {
         // Tracked terms: independent of the frontmatter switch.
         let reports = notes.terms.isEmpty ? [] : TrackedTerms.find(terms: notes.terms, in: i.turns)
-        let section = TrackedTerms.section(reports)
+        // Order: tracked terms, questions asked, points to cover, conversation statistics, then the footer. Each section starts
+        // with a blank line and ends with "\n"; "" when switched off or when there is nothing to show.
+        var section = TrackedTerms.section(reports)
+        if let segments = i.segments {
+            if notes.questionsAsked {
+                section += QuestionsAsked.section(segments: segments, noteOwner: i.noteOwner, ownerSpeaker: i.ownerSpeaker)
+            }
+            if notes.pointsToCover {
+                section += PointsToCover.section(points: PointsToCover.parse(i.scratchpad), segments: segments)
+            }
+            if notes.conversationStats {
+                section += ConversationStats.section(segments: segments, languageCode: i.languageCode)
+            }
+        }
         let text: String
         if section.isEmpty {
             text = i.body + i.footer

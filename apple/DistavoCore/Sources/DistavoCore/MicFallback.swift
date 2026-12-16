@@ -65,12 +65,16 @@ public struct MicFallback: Equatable, Sendable {
 
     /// `ring`: ordered device ids, the one recording at the start first. `window`: silent
     /// seconds before moving on (at least 1).
-    public init(ring: [String], window: Int = 8, gate: Float = StereoBalancer.noiseGate) {
+    /// `permission`: the microphone permission now. Denied or restricted means silence is the permission, not the
+    /// device, and no other input can fix it: the policy is finished from the start (never a switch, never an
+    /// "every input is silent" verdict); the recorder tells the user about the permission instead (`MicDiagnosis`).
+    public init(ring: [String], window: Int = 8, gate: Float = StereoBalancer.noiseGate,
+                permission: MicDiagnosis.Permission = .granted) {
         self.ring = ring
         self.window = max(1, window)
         self.signal = MicSilenceSignal(gate: gate)
-        // Nothing to switch between (0 or 1 input): the policy has nothing to do.
-        self.finished = ring.count < 2
+        // Nothing to switch between (0 or 1 input), or no permission: the policy has nothing to do.
+        self.finished = ring.count < 2 || permission == .denied || permission == .restricted
     }
 
     public var current: String? { ring.indices.contains(currentIndex) ? ring[currentIndex] : nil }

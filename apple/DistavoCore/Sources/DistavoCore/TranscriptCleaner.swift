@@ -149,3 +149,19 @@ public enum TranscriptCleaner {
         return grouped.map { "[\($0.0)]\n\($0.1)" }.joined(separator: "\n\n")
     }
 }
+
+extension TranscriptSegments {
+    /// The timed twin of `TranscriptCleaner.clean`'s silence rule (Vikunja #4025): whole segments that are a stock
+    /// Whisper silence phrase, or that are empty once sound tags (`*music*`, `[Music]`) are stripped, are dropped, judged exactly as `clean` judges them (sound tags stripped first). Every
+    /// other segment keeps its text, timings, words and speaker; nothing is re-timed. Applied where the pipeline
+    /// writes `.segments.json`, so the transcript viewer and the exports match the clean transcript, and the
+    /// pristine `.orig` copies (made from this file at the first edit) never contain the phrases either.
+    public func droppingSilenceHallucinations() -> TranscriptSegments {
+        // Exactly `clean`'s skip rule: nothing left after the sound tags, or a stock silence phrase.
+        let kept = segments.filter {
+            let text = TranscriptCleaner.normaliseSpace(TranscriptCleaner.stripSoundTags($0.text))
+            return !(text.isEmpty || TranscriptCleaner.isSilenceHallucination(text))
+        }
+        return kept.count == segments.count ? self : TranscriptSegments(version: version, segments: kept)
+    }
+}

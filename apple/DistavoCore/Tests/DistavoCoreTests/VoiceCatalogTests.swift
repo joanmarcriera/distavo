@@ -37,7 +37,7 @@ final class VoiceCatalogTests: XCTestCase {
             try "# Call \(base)\n\n## Speakers\n\n- Petra Novak: plumbing\n\n## Notes\n\nThe pipes are late.\n".write(to: f.notes.appendingPathComponent("\(base).md"), atomically: true, encoding: .utf8)
             try "[\(other)]\nHello.\n\n[Petra Novak]\nThe pipes are late.\n"
                 .write(to: Pipeline.cachedTranscriptURL(workDir: f.work, base: base), atomically: true, encoding: .utf8)
-            try TranscriptSegments(segments: [seg(other, 0, base == "a" ? 100 : 20), seg("Petra Novak", 100, 130, "the pipes are late"),
+            try TranscriptSegments(segments: [seg(other, 0, base == "a" ? 100 : 20), seg("Petra Novak", 100, 130, "the pipes are late" + TestTemp.talk),
                                               seg("Petra Novak", 130, 135)])
                 .save(workDir: f.work, base: base)
             try SpeakerNames(names: ["SPEAKER_01": "Petra Novak"], byVoice: base == "c" ? ["Petra Novak"] : nil).encoded()
@@ -67,7 +67,7 @@ final class VoiceCatalogTests: XCTestCase {
         XCTAssertEqual(people[0].clips.map(\.guessed), [true, false])
         XCTAssertEqual(people[0].clips[0].start, 100)
         XCTAssertEqual(people[0].clips[0].end, 100 + VoiceReview.sampleSeconds, "the longest turn, cut to the sample length")
-        XCTAssertEqual(people[0].clips[0].quote, "the pipes are late")
+        XCTAssertEqual(people[0].clips[0].quote, "the pipes are late" + TestTemp.talk)
         XCTAssertEqual(people[0].clips[0].talkSeconds, 35)
         XCTAssertEqual(people[0].samples, 2)
         XCTAssertEqual(people[1].bases, ["c"])

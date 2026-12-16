@@ -26,7 +26,9 @@ public struct SpeakerSuggestions: Equatable, Sendable {
 
     /// The owner's role text from a stored participants line ("Name (me): candidate. Other participants: ..."), or nil.
     public static func role(in participants: String?) -> String? {
-        guard let text = participants, let r = text.range(of: "(me): ") ?? text.range(of: "(me):") else { return nil }
+        // "Me (me): role" for the default owner, "Marc (Marc, me): role" for a named one (what the recorder sheet writes).
+        guard let text = participants,
+              let r = text.range(of: #"\((?:[^()]*, )?me\): ?"#, options: .regularExpression) else { return nil }
         var rest = String(text[r.upperBound...])
         for stop in [". In-person meeting", ". Other participants:", "Other participants:"] {
             if let s = rest.range(of: stop, options: .caseInsensitive) { rest = String(rest[..<s.lowerBound]) }

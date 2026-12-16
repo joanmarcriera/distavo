@@ -35,6 +35,16 @@ final class WatcherController: ObservableObject {
     /// Recordings whose conversion failed identically twice (`.unreadable`, Vikunja #5283/#5404): skipped
     /// until the user picks Retry or Move to Bin in the menu, or "Process now".
     @Published private(set) var unreadableRecordings: [(base: String, reason: String)] = []
+    /// "Low disk space: 3.4 GB free" while the recordings volume has under 25 GB (Vikunja #6670), else nil.
+    /// Read by `refreshDiskLine` from the watch loop, at most once a minute; see `WatcherController+DiskLine`.
+    @Published var lowDiskLine: String?
+    var lastDiskRead: TimeInterval?
+    /// "Compacting recordings: 3 of 12" while a lossless compaction pass runs (`WatcherController+Compaction`), else nil.
+    @Published var compactionStatus: String?
+    var compactionTask: Task<Void, Never>?
+    /// How many finished recordings a compaction could certainly convert, when the once-a-launch scan found some and the
+    /// owner has not dealt with the suggestion; the menu shows one line for it. Never a dialog.
+    @Published var compactionOffer: Int?
     /// "Catalan 92%, English 71%" from the last recording the router detected
     /// a language for (Vikunja #2161); survives relaunch via UserDefaults so
     /// Settings can caption the Language picker with it.
@@ -50,7 +60,9 @@ final class WatcherController: ObservableObject {
 
     private(set) var config: Config
     private(set) var deps: PipelineDeps   // read by WatcherController+Queue
-    private let notifier = Notifier()
+    let notifier = Notifier()   // read by WatcherController+NamesLater
+    @Published var namesNeeded = 0   // "N meetings need names…" in the menu (WatcherController+NamesLater); 0 = hidden
+    let namesLater = NamesLaterState()   // "Ask Me Later" / dropped-file question, WatcherController+NamesLater
     private var recordingCancellable: AnyCancellable?
     private var silenceCancellable: AnyCancellable?
     private var keyMomentFlashCancellable: AnyCancellable?
@@ -69,7 +81,11 @@ final class WatcherController: ObservableObject {
         notify: { [weak self] title, body in self?.notifier.notify(title: title, body: body) },
         log: { [weak self] message in self?.log(message) },
         suggestSilence: { [weak self] title, body in self?.notifier.notifySilence(title: title, body: body) },
-        clearSilenceNotification: { [weak self] in self?.notifier.removeSilenceNotification() })
+        clearSilenceNotification: { [weak self] in self?.notifier.removeSilenceNotification() },
+        notifyMicSilent: { [weak self] title, body, plan, token in
+            self?.notifier.notifyMicSilent(title: title, body: body, plan: plan, token: token)
+        },
+        clearMicNotification: { [weak self] in self?.notifier.removeMicNotification() })
     /// Meeting auto-detect (Vikunja #2945): off unless enabled in Settings.
     lazy var meetingDetection = MeetingDetectionController(
         configProvider: { [weak self] in self?.config ?? Config() },
@@ -78,6 +94,12 @@ final class WatcherController: ObservableObject {
         notifyOffer: { [weak self] title, body in self?.notifier.notifyMeeting(title: title, body: body) },
         clearNotification: { [weak self] in self?.notifier.removeMeetingNotification() },
         log: { [weak self] message in self?.log(message) })
+    /// Scheduled recording's tick state (WatcherController+Schedule.swift); inert while `schedule.enabled` is off.
+    lazy var scheduleRuntime = ScheduleRuntime()
+    /// The day map's window and day (WatcherController+DayMap.swift); idle while `recording.day_map` is off.
+    lazy var dayMapRuntime = DayMapRuntime()
+    /// "Day Map…" in the menu: a cut day is in memory or its records are on disk, and the option is on.
+    @Published var dayMapAvailable = false
     private let needsOnboarding: Bool
     private let activityLog = ActivityLog()
 
@@ -222,6 +244,10 @@ final class WatcherController: ObservableObject {
             case .stopDiscard: self?.capture.discard()
             }
         }
+        // The silent-microphone warning's buttons (#3930): Open Microphone Settings / Switch Input… / Ignore.
+        notifier.onMicAction = { [weak self] button, token, settings in
+            self?.capture.micNoticeAction(button, token: token, settings: settings)
+        }
         notifier.onMeetingAction = { [weak self] action in
             switch action {
             case .record: self?.meetingDetection.accept()
@@ -229,6 +255,9 @@ final class WatcherController: ObservableObject {
             }
         }
         meetingDetection.configure()
+        wireSchedule(notifier: notifier)   // scheduled recording: notification buttons + the tick (off unless enabled)
+        wireNamesLater()   // Ask Me Later reminders and the dropped-file question
+        wireDayMap()   // the day map's window; nothing happens unless `recording.day_map` is on
         capture.applyRecordHotkeyConfig()   // #4001: the global start/stop shortcut, from launch
         notifier.requestAuthorization()
         scanTask = Task { [weak self] in await self?.runAfterLaunch() }
@@ -244,13 +273,20 @@ final class WatcherController: ObservableObject {
                                 : "Choose your folders and point Distavo at your WhisperX & Ollama servers to begin.")
             UserDefaults.standard.set(true, forKey: Self.onboardedKey)
         }
+        // The app tour (docs/app-tour.md): the full tour for a new user, in front of the Settings window opened
+        // above; what's new once per version for everybody else. `needsOnboarding` was computed in init, before
+        // the key above was written.
+        maybeShowTourAtLaunch(firstRun: needsOnboarding)
         seedLastNoteFromDisk()
         refreshFailedRecordings()
         announceInterrupted()   // #6759
         reconcileSearchIndex()   // #2942, background
         maybeWarnLocalNetwork()
+        var offerChecked = false
         while !Task.isCancelled {
             if !isPaused { await scanOnce(.automatic) }
+            if !offerChecked { offerChecked = true; maybeOfferCompaction() }   // #6670: after the first scan, a menu line only
+            await refreshDiskLine()   // #6670: its own once-a-minute throttle, no timer of its own
             try? await Task.sleep(nanoseconds: UInt64(max(1, watchIntervalSeconds)) * 1_000_000_000)
         }
     }
@@ -575,6 +611,11 @@ final class WatcherController: ObservableObject {
     /// "@" for the same reason, belt and braces.
     func handle(_ result: ProcessResult, sourcePath: URL? = nil) {
         queueModel.finish(result)
+        // Day mode: what the voice check found and did. Numbers only, and no name (the title may come from a
+        // calendar event); the line before or after it names the note when one was written.
+        if let check = result.dayModeCheck { log(check) }
+        // The summary template the note used (names only; `StopSheetTemplate.logLine`, Vikunja #6667).
+        if let line = result.templateLine { log(line) }
         switch result.status {
         case .done:
             status = "Last note: \(result.base)"
@@ -604,6 +645,11 @@ final class WatcherController: ObservableObject {
             offerToNameVoices(afterNote: result.base)   // #2944: who were the two who spoke most?
             #endif
             if let sourcePath { runWhenDoneActions(result, sourcePath: sourcePath) }
+        case .tooShort where result.dayModeNoWords:
+            // A day session that was kept and has no words, or only a few: a line in the log, no notification (a day asks
+            // nothing). The menu lists it with the too-short recordings, which can be moved to the Bin.
+            status = "Day mode: a session had no words to write up"
+            log("Day mode: no note for this session (\(result.message))")
         case .tooShort:
             status = "Too short: \(result.base)"
             log("Too short to transcribe — \(result.message): \(result.base)")
@@ -622,13 +668,21 @@ final class WatcherController: ObservableObject {
         case .deferred:
             status = "Waiting to retry: \(result.base)"
             log("Deferred — \(result.message): \(result.base)")
+            // A server that has kept this recording waiting for three attempts: one notification, never more (#7048).
+            if let notice = result.deferralNotice {
+                notifier.notify(title: "Recording is still waiting", body: "\(result.base): \(notice)")
+            }
         case .failed:
             status = "Failed: \(result.base)"
             lastError = "\(result.base): \(result.message)"
             log("Failed: \(result.base) — \(result.message)")
             notifier.notify(title: "Processing failed", body: "\(result.base): \(result.message)")
         case .skipped:
-            break
+            // Day mode deleted a session (docs/day-mode.md): say so in the log, with the time only.
+            if let reason = result.dayModeDeleted {
+                status = "Day mode: a session was deleted"
+                log("Day mode deleted a session: \(reason.words)")   // no name: the title may come from a calendar event
+            }
         }
         refreshActivity()
     }
@@ -914,7 +968,8 @@ final class WatcherController: ObservableObject {
     /// (1.18, manual check 2947.9): while it waits for the lock it shows as
     /// waiting, and a second regenerate of the same note is refused until it ends.
     @discardableResult
-    func regenerateNote(base: String, options: RegenerateOptions, title: String? = nil) async -> ProcessResult {
+    func regenerateNote(base: String, options: RegenerateOptions, title: String? = nil,
+                        afterLateAnswer: Bool = false) async -> ProcessResult {
         guard queueModel.enqueueRegenerate(base: base, title: title ?? base) else {
             // One already pending. A waiting one reads the transcript when it runs, so it
             // covers this request; a running one may have read it before a later edit.
@@ -958,9 +1013,13 @@ final class WatcherController: ObservableObject {
             hasLastNote = result.notePath != nil
             unseenDone = true
             log("Regenerated note: \(base) — \(result.message)")
+            if let line = result.templateLine { log(line) }
             indexForSearch(base: base, note: result.notePath)   // #2942
             logTasksReport(result.notePath)                     // #2941
-            notifier.notify(title: "✅ Note regenerated", body: "\(base) — the previous version was kept.")
+            notifier.notify(title: afterLateAnswer ? "✅ Note updated with the names" : "✅ Note regenerated",
+                            body: afterLateAnswer
+                                ? "\(base) — the previous version is kept beside it as a .prev- copy."
+                                : "\(base) — the previous version was kept.")
             exportToVault(result)
             autoExportSalesCall(result)
         default:
@@ -1097,6 +1156,9 @@ final class WatcherController: ObservableObject {
         }
         allowLocalOllama = newConfig.summarise.allowLocalFallback
         meetingDetection.configure()
+        configureSchedule()
+        rearmAskLaterTimer()   // follows recording.ask_later: stops the timer and hides the menu item when off
+        refreshDayMapAvailability()   // follows recording.day_map: the "Day Map…" menu item
         capture.applyKeyMomentHotkeyConfig()   // #2950: live hotkey changes
         persist()
         if newConfig.summarise.allowLocalFallback && !wasAllowed { deferredBases.removeAll() }
@@ -1158,6 +1220,12 @@ final class WatcherController: ObservableObject {
                     NetworkScope.diagnose(url: cfg.summarise.server.url, reachable: r.ollamaServer),
                     NetworkScope.diagnose(url: cfg.summarise.local.url, reachable: r.ollamaLocal))
         }.value
+    }
+
+    /// Save the `schedule` section alone (the Today's Meetings window's choices): no rescan, no side effects.
+    func saveSchedule(_ schedule: ScheduleConfig) {
+        config.schedule = schedule
+        persist()
     }
 
     private func persist() {

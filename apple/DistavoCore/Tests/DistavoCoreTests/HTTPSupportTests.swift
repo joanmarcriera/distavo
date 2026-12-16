@@ -60,9 +60,10 @@ final class HTTPSupportTests: XCTestCase {
     }
 
     func testNon2xxIsReportedWithItsStatus() async {
-        let s = MockURLProtocol.session { req in try MockURLProtocol.ok(req.url!, json: [:], status: 503) }
+        // A request the server rejects. (503 is an absence, not a verdict: ServerFailureDeferralTests.)
+        let s = MockURLProtocol.session { req in try MockURLProtocol.ok(req.url!, json: [:], status: 422) }
         let msg = await failure(s)
-        XCTAssertEqual(msg, "WhisperX request failed: HTTP 503")
+        XCTAssertEqual(msg, "WhisperX request failed: HTTP 422")
     }
 
     func testEmptyBodyIsNotAnObject() async {

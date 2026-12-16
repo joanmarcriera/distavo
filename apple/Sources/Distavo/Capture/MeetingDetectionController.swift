@@ -34,6 +34,10 @@ final class MeetingDetectionController: ObservableObject {
     private let notifyOffer: (String, String) -> Void
     private let clearNotification: () -> Void
     private let log: (String) -> Void
+    /// Scheduled recording: asked just before the BANNER is posted; true = the schedule's own reminder for this call
+    /// was posted a moment ago, so the banner is skipped (`ScheduleOfferDedupe`). The offer itself is never consumed:
+    /// it is still `pendingOffer`, so the menu item shows as for any offer. nil unless the schedule is on.
+    var holdBanner: (() -> Bool)?
 
     private var detector: MeetingDetector?
     private var timer: Timer?
@@ -129,6 +133,10 @@ final class MeetingDetectionController: ObservableObject {
         Task { [weak self] in
             // Notification when allowed; the menu item is the fallback.
             if await Notifier.notificationsAllowed(), self?.pendingOffer == headline {
+                if self?.holdBanner?() == true {
+                    self?.log("Meeting offer: banner skipped, the schedule's reminder is already up (the menu item stays)")
+                    return
+                }
                 self?.notifyOffer(headline, "Record this call? Nothing is recorded unless you choose Record.")
             }
         }

@@ -274,8 +274,15 @@ public struct SummariseConfig: Codable, Equatable {
     /// prompt asks for them and the note keeps, marks or drops each one. false for a config predating the key
     /// (prompt and note byte-identical); true for fresh installs. On-device summaries are never checked.
     public var verifySteps: Bool
+    /// A recording with NO per-recording template pick (the question skipped or switched off, "Ask Me Later", a
+    /// dropped file, a scheduled or day take) and no folder rule is summarised with Auto instead of a fixed
+    /// bundled `template` from Settings (Vikunja #6667: a stale "interview" default shaped onboarding calls).
+    /// A pick made on the stop sheet (also its "Default from Settings" row) and a folder rule still win.
+    /// **false for a config predating the key** (every note keeps its template); true for fresh installs.
+    public var untouchedSheetAuto: Bool
 
     enum CodingKeys: String, CodingKey {
+        case untouchedSheetAuto = "untouched_sheet_auto"
         case verifySteps = "verify_steps"
         case resolveRelativeDates = "resolve_relative_dates"
         case neutralDefault = "neutral_default"
@@ -304,7 +311,9 @@ public struct SummariseConfig: Codable, Equatable {
                 folderTemplates: [String: String] = [:],
                 actionItems: Bool = false, nonMeetingGuard: Bool = false,
                 applyCorrections: Bool = false, neutralDefault: Bool = false, nameCheck: Bool = false,
-                resolveRelativeDates: Bool = false, verifySteps: Bool = false, knownPeople: Bool = false) {
+                resolveRelativeDates: Bool = false, verifySteps: Bool = false, knownPeople: Bool = false,
+                untouchedSheetAuto: Bool = false) {
+        self.untouchedSheetAuto = untouchedSheetAuto
         self.verifySteps = verifySteps
         self.knownPeople = knownPeople
         self.resolveRelativeDates = resolveRelativeDates
@@ -355,6 +364,7 @@ public struct SummariseConfig: Codable, Equatable {
         nonMeetingGuard = ((try? c.decodeIfPresent(Bool.self, forKey: .nonMeetingGuard)) ?? nil) ?? d.nonMeetingGuard
         applyCorrections = ((try? c.decodeIfPresent(Bool.self, forKey: .applyCorrections)) ?? nil) ?? d.applyCorrections
         neutralDefault = ((try? c.decodeIfPresent(Bool.self, forKey: .neutralDefault)) ?? nil) ?? d.neutralDefault
+        untouchedSheetAuto = ((try? c.decodeIfPresent(Bool.self, forKey: .untouchedSheetAuto)) ?? nil) ?? d.untouchedSheetAuto
         nameCheck = ((try? c.decodeIfPresent(Bool.self, forKey: .nameCheck)) ?? nil) ?? d.nameCheck
         knownPeople = ((try? c.decodeIfPresent(Bool.self, forKey: .knownPeople)) ?? nil) ?? d.knownPeople
         resolveRelativeDates = ((try? c.decodeIfPresent(Bool.self, forKey: .resolveRelativeDates)) ?? nil) ?? d.resolveRelativeDates
@@ -454,6 +464,12 @@ public struct Config: Codable, Equatable {
     public var notes: NotesConfig
     /// Hand-off of sales calls to the sales tool (drive 2026-11-23). Off and empty for any config predating it.
     public var salesExport: SalesExportConfig
+    /// Day mode ("record the day", docs/day-mode.md; Direct edition only). Not allowed on any Mac for a config
+    /// predating it and for fresh installs; see `DayModeConfig`.
+    public var dayMode: DayModeConfig
+    /// Live assist during a recording (cue cards, catch me up, ask; docs/live-assist.md). Everything off for
+    /// any config predating it and for fresh installs; see `LiveAssistConfig`.
+    public var liveAssist: LiveAssistConfig
 
     enum CodingKeys: String, CodingKey {
         case watchIntervalSeconds = "watch_interval_seconds"
@@ -477,6 +493,8 @@ public struct Config: Codable, Equatable {
         case schedule
         case notes
         case salesExport = "sales_export"
+        case dayMode = "day_mode"
+        case liveAssist = "live_assist"
     }
 
     public init(watchIntervalSeconds: Int = 20,
@@ -503,7 +521,9 @@ public struct Config: Codable, Equatable {
                 calendar: CalendarConfig = .init(),
                 schedule: ScheduleConfig = .init(),
                 notes: NotesConfig = .init(),
-                salesExport: SalesExportConfig = .init()) {
+                salesExport: SalesExportConfig = .init(),
+                dayMode: DayModeConfig = .init(),
+                liveAssist: LiveAssistConfig = .init()) {
         self.watchIntervalSeconds = watchIntervalSeconds
         self.watchEnabled = watchEnabled
         self.recordingsDir = recordingsDir; self.notesDir = notesDir; self.workDir = workDir
@@ -525,6 +545,8 @@ public struct Config: Codable, Equatable {
         self.schedule = schedule
         self.notes = notes
         self.salesExport = salesExport
+        self.dayMode = dayMode
+        self.liveAssist = liveAssist
     }
 
     public init(from decoder: Decoder) throws {
@@ -552,6 +574,8 @@ public struct Config: Codable, Equatable {
         benchmark = (try? c.decodeIfPresent([BenchmarkResult].self, forKey: .benchmark)) ?? d.benchmark
         notes = (try? c.decodeIfPresent(NotesConfig.self, forKey: .notes)) ?? d.notes
         salesExport = (try? c.decodeIfPresent(SalesExportConfig.self, forKey: .salesExport)) ?? d.salesExport
+        dayMode = (try? c.decodeIfPresent(DayModeConfig.self, forKey: .dayMode)).flatMap { $0 } ?? d.dayMode
+        liveAssist = (try? c.decodeIfPresent(LiveAssistConfig.self, forKey: .liveAssist)).flatMap { $0 } ?? d.liveAssist
         // `when_done` (an array); unknown entries are dropped rather than
         // failing the whole config. A config predating it falls back to the
         // legacy `open_when_done` scalar, migrated 1:1; either absent leaves `[]`.
@@ -643,6 +667,8 @@ public struct Config: Codable, Equatable {
         // Fresh installs pick the note template per recording from the participants (#3582), so a
         // stale global template never decides the shape of an unrelated meeting.
         cfg.summarise.template = SummaryTemplateCatalog.autoID
+        // ...and a recording nobody picked a template for follows Auto even if Settings later get a fixed one (#6667).
+        cfg.summarise.untouchedSheetAuto = true
         // ...and when nothing matches they get neutral sections, not the job-search layout (#6666).
         cfg.summarise.neutralDefault = true
         // ...pin the owner name and flag names spelled several ways in one note.

@@ -19,9 +19,29 @@ import AVFoundation
 /// - Only the part files and one part's result are in memory at a time; the work WAV is read in 64k-frame
 ///   buffers (`RecordingSplit.windowRMS`, `RecordingSplit.cut`).
 ///
-/// Speaker labels come from a diariser that only ever saw one part, so they are renumbered per part by talk
-/// time (the person who spoke most is `SPEAKER_00`); the note's footer says so, because two people can swap
-/// labels at a part boundary. Shorter recordings never come here and are transcribed exactly as before.
+/// Speaker labels come from a diariser that only ever saw one part: its `SPEAKER_00` in part 1 and in part 2
+/// are whoever it met first, usually two different people. Two ways of giving the stitched transcript one set
+/// of labels, and the note's footer says which one ran:
+///
+/// - BY VOICE (`joinSpeakers`), when `transcribe(voices:)` is handed the voice-embedding seam
+///   (`PipelineDeps.voiceEmbeddings`) and it returns at least one sample. Every speaker of every part is
+///   sampled from that part's own longest turns in the work WAV (`voiceRanges`, the `VoiceSampler` rules, in
+///   one engine call). Parts are then taken in order: a part speaker joins the label whose voice is at least
+///   `VoiceProfileStore.defaultThreshold` (0.60) similar and `defaultMargin` (0.10) clear of the next label;
+///   two speakers of one part never join the same label (the better score keeps it); a speaker who is unsure,
+///   or who spoke too little to be sampled, gets a label of their own rather than a wrong join. So a label is
+///   one person, but one person can hold two labels (Rename Speakers merges them). Labels are numbered by talk
+///   time over the whole recording. The samples live in memory for the length of the call only: nothing about
+///   a voice is written, the part caches included, so a resumed run samples again and gets the same labels.
+///   `partSpeakersKey` tells `VoiceRecognition.relabel` which labels were heard in the same part, so a
+///   remembered name can go to two labels that never met (the same person, left unjoined) but never to two
+///   people of one part.
+/// - BY TALK TIME (`speakerRenumbering`), without the seam or when no sample came back: per part, the person
+///   who spoke most is `SPEAKER_00`. Two people can swap labels at a part boundary, and with more than a
+///   couple of speakers a label is a different person in each part; the output is what it was before the join
+///   existed.
+///
+/// Shorter recordings never come here and are transcribed exactly as before.
 public enum LongRecording {
 
     /// Work WAVs longer than this are transcribed in parts (90 min: the longest takes seen working whole
@@ -111,10 +131,11 @@ public enum LongRecording {
     }
 
     /// One WhisperX-shaped result from the parts, in order: timestamps shifted to the whole recording,
-    /// speakers renumbered per part by talk time, detections weighted by each part's speech, footer notes
-    /// merged (duplicates dropped) plus the lines saying the recording was transcribed in parts and which
-    /// part, if any, is missing. Keys the stitcher does not know are taken from the first part that has them.
-    public static func stitch(_ outcomes: [PartOutcome]) -> [String: Any] {
+    /// speakers relabelled (by `speakers` when the parts were joined by voice, else per part by talk time),
+    /// detections weighted by each part's speech, footer notes merged (duplicates dropped) plus the lines
+    /// saying the recording was transcribed in parts and which part, if any, is missing. Keys the stitcher
+    /// does not know are taken from the first part that has them.
+    public static func stitch(_ outcomes: [PartOutcome], speakers: SpeakerJoin? = nil) -> [String: Any] {
         var out: [String: Any] = [:]
         var segments: [[String: Any]] = []
         var engines: [String] = [], languagesUsed: [String] = [], notes: [String] = []
@@ -124,7 +145,7 @@ public enum LongRecording {
             guard let result = outcome.result else { continue }
             let offset = outcome.part.start
             let partSegments = (result["segments"] as? [[String: Any]]) ?? []
-            let names = speakerRenumbering(partSegments)
+            let names = speakers?.labels[outcome.part.index] ?? speakerRenumbering(partSegments)
             var speech = 0.0
             for var seg in partSegments {
                 let s = (seg["start"] as? Double) ?? 0, e = (seg["end"] as? Double) ?? s
@@ -156,7 +177,7 @@ public enum LongRecording {
             if let l = result["language_used"] as? String, !languagesUsed.contains(l) { languagesUsed.append(l) }
             for n in (result["footer_notes"] as? [String]) ?? [] where !notes.contains(n) { notes.append(n) }
             for (key, value) in result where out[key] == nil
-                && !["segments", "detections", "engine", "language_used", "footer_notes"].contains(key) {
+                && !["segments", "detections", "engine", "language_used", "footer_notes", partSpeakersKey].contains(key) {
                 out[key] = value
             }
         }
@@ -170,7 +191,12 @@ public enum LongRecording {
         if !notes.isEmpty { out["footer_notes"] = notes }
         // Said in the note on every engine path: the provenance footer (`footer_notes`) is only written when the
         // engine names itself, which the WhisperX server path never does.
-        var own = [partsFooterLine(outcomes.map(\.part))]
+        var own = [partsFooterLine(outcomes.map(\.part), byVoice: speakers != nil)]
+        if let speakers {
+            out[partSpeakersKey] = outcomes.compactMap { o in
+                speakers.labels[o.part.index].map { Array(Set($0.values)).sorted() }
+            }.filter { !$0.isEmpty }
+        }
         for o in outcomes { if let why = o.failure { own.append(missingPartLine(o.part, reason: why)) } }
         out[notesKey] = own
         return out
@@ -194,12 +220,115 @@ public enum LongRecording {
         return map
     }
 
-    static func partsFooterLine(_ parts: [Part]) -> String {
+    static func partsFooterLine(_ parts: [Part], byVoice: Bool = false) -> String {
         let silent = parts.filter(\.isSilent).count
         return "This recording is longer than \(Int(thresholdSeconds / 60)) minutes, so it was transcribed in "
             + "\(parts.count) parts of about \(Int(partSeconds / 60)) minutes"
             + (silent > 0 ? " (\(silent) silent, skipped)" : "")
-            + ". Speaker labels are matched between parts by how much each person spoke and can swap at a part boundary."
+            + (byVoice
+                ? ". Speaker labels are matched between parts by voice: a label is one person throughout, and a "
+                    + "voice that could not be matched with confidence has a label of its own, so one person can "
+                    + "appear under two labels (Rename Speakers merges them)."
+                : ". Speaker labels are matched between parts by how much each person spoke and can swap at a part boundary.")
+    }
+
+    // MARK: Speakers across parts, by voice (pure)
+
+    /// Result key (voice join only): for each transcribed part, the stitched labels heard in it. Labels only.
+    public static let partSpeakersKey = "long_recording_part_speakers"
+
+    /// One speaker of one part, as the part's diariser labelled them.
+    public struct PartSpeaker: Equatable, Sendable {
+        public var part: Int
+        public var label: String
+        /// Seconds of speech in the part.
+        public var talk: Double
+        /// Their voice sample; nil when they spoke too little to take one, or the engine gave none.
+        public var voice: [Float]?
+        public init(part: Int, label: String, talk: Double, voice: [Float]? = nil) {
+            self.part = part; self.label = label; self.talk = talk; self.voice = voice
+        }
+    }
+
+    /// The labels of the whole recording: part index -> that part's label -> stitched label.
+    public struct SpeakerJoin: Equatable, Sendable {
+        public var labels: [Int: [String: String]]
+        /// How many different stitched labels there are.
+        public var count: Int
+    }
+
+    /// Joins part speakers into labels that mean one person (the rules are in the header of this file).
+    /// Deterministic: parts in index order, ties by label.
+    public static func joinSpeakers(_ speakers: [PartSpeaker],
+                                    threshold: Float = VoiceProfileStore.defaultThreshold,
+                                    margin: Float = VoiceProfileStore.defaultMargin) -> SpeakerJoin {
+        struct Person { var samples: [[Float]]; var talk: Double; var firstPart: Int; var firstLabel: String }
+        var people: [Person] = []
+        var member: [Int: [String: Int]] = [:]   // part -> label -> index in `people`
+        let epoch = Date(timeIntervalSince1970: 0)
+        for part in Set(speakers.map(\.part)).sorted() {
+            let here = speakers.filter { $0.part == part }.sorted { $0.label < $1.label }
+            var voices: [String: [Float]] = [:]
+            for s in here { if let v = s.voice.flatMap(VoiceProfileStore.normalised) { voices[s.label] = v } }
+            // The people known from the earlier parts are the "remembered voices" of this part: the same
+            // threshold, margin and one-speaker-per-voice rule as naming a remembered voice.
+            let known = VoiceProfileStore(model: "", profiles: people.enumerated().filter { !$0.element.samples.isEmpty }.map {
+                VoiceProfile(name: String($0.offset), samples: $0.element.samples, enrolments: 1, created: epoch, updated: epoch)
+            })
+            let matched = known.match(speakers: voices, threshold: threshold, margin: margin)
+            for s in here {
+                if let i = matched[s.label].flatMap({ Int($0.name) }) {
+                    people[i].talk += s.talk
+                    if let v = voices[s.label] { people[i].samples.append(v) }
+                    member[part, default: [:]][s.label] = i
+                } else {
+                    people.append(Person(samples: voices[s.label].map { [$0] } ?? [], talk: s.talk,
+                                         firstPart: part, firstLabel: s.label))
+                    member[part, default: [:]][s.label] = people.count - 1
+                }
+            }
+        }
+        let order = people.indices.sorted { a, b in
+            let x = people[a], y = people[b]
+            if x.talk != y.talk { return x.talk > y.talk }
+            if x.firstPart != y.firstPart { return x.firstPart < y.firstPart }
+            return x.firstLabel < y.firstLabel
+        }
+        var name: [Int: String] = [:]
+        for (rank, i) in order.enumerated() { name[i] = String(format: "SPEAKER_%02d", rank) }
+        return SpeakerJoin(labels: member.mapValues { $0.compactMapValues { name[$0] } }, count: people.count)
+    }
+
+    /// Every labelled speaker of every transcribed part with their talk time, in part order.
+    static func partSpeakers(_ outcomes: [PartOutcome]) -> [PartSpeaker] {
+        var out: [PartSpeaker] = []
+        for o in outcomes {
+            var talk: [String: Double] = [:]
+            for seg in (o.result?["segments"] as? [[String: Any]]) ?? [] {
+                guard let spk = seg["speaker"] as? String else { continue }
+                let s = (seg["start"] as? Double) ?? 0, e = (seg["end"] as? Double) ?? s
+                talk[spk, default: 0] += max(0, e - s)
+            }
+            for label in talk.keys.sorted() { out.append(PartSpeaker(part: o.part.index, label: label, talk: talk[label]!)) }
+        }
+        return out
+    }
+
+    static func voiceKey(part: Int, label: String) -> String { "\(part)|\(label)" }
+
+    /// Where in the work WAV to sample each part speaker (key = `voiceKey`): the stretches `VoiceSampler` picks
+    /// from the part's own turns, in seconds of the whole recording.
+    static func voiceRanges(_ outcomes: [PartOutcome]) -> [String: [ClosedRange<Double>]] {
+        var out: [String: [ClosedRange<Double>]] = [:]
+        for o in outcomes {
+            guard let result = o.result, let timed = TranscriptSegments(whisperXResult: result) else { continue }
+            for (label, ranges) in VoiceSampler.ranges(for: timed.segments) {
+                out[voiceKey(part: o.part.index, label: label)] = ranges.map {
+                    ($0.lowerBound + o.part.start)...($0.upperBound + o.part.start)
+                }
+            }
+        }
+        return out
     }
 
     static func missingPartLine(_ part: Part, reason: String) -> String {
@@ -235,9 +364,12 @@ public enum LongRecording {
     /// not a retryable dependency is recorded and the rest carry on (a missing half hour beats losing four
     /// hours); a retryable error or a cancellation stops the run with the finished parts cached. When no part
     /// produced any segment and one failed, the first failure is rethrown, as a whole-file run would have.
+    /// `voices` (the voice-embedding seam): when given, speakers are joined across parts by voice; nil, or no
+    /// sample back, keeps the talk-time numbering.
     public static func transcribe(
         wav: URL, parts: [Part], base: String, workDir: URL, config: TranscribeConfig,
         transcribe: (URL, TranscribeConfig) async throws -> [String: Any],
+        voices: VoiceRecognition.Embed? = nil,
         log: (String) -> Void = { print("[Distavo] \($0)") }
     ) async throws -> [String: Any] {
         // The owner's confirmed spoken language (`<base>.language.json`) is found by the work WAV's base, which a
@@ -290,7 +422,25 @@ public enum LongRecording {
             }
         }
         try Task.checkCancellation()
-        let stitched = stitch(outcomes)
+        // Speakers across parts, by voice. Sampled here, after the parts (cached or fresh) are all in hand, so
+        // a resumed run gets the labels of a run in one go; the samples are never written anywhere.
+        var join: SpeakerJoin?
+        if let voices {
+            let ranges = voiceRanges(outcomes)
+            let samples = ranges.isEmpty ? [:] : await voices(wav, ranges)
+            try Task.checkCancellation()
+            if !samples.values.contains(where: { !$0.isEmpty }) {
+                log("long recording \(base): no voice samples, speakers numbered per part by talk time")
+            } else {
+                let speakers = partSpeakers(outcomes).map { s -> PartSpeaker in
+                    var s = s; s.voice = samples[voiceKey(part: s.part, label: s.label)]; return s
+                }
+                let joined = joinSpeakers(speakers)
+                log("long recording \(base): \(speakers.count) part speakers (\(samples.count) sampled) joined by voice into \(joined.count) labels")
+                join = joined
+            }
+        }
+        let stitched = stitch(outcomes, speakers: join)
         if let firstError, ((stitched["segments"] as? [[String: Any]]) ?? []).isEmpty { throw firstError }
         return stitched
     }

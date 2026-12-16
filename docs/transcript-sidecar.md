@@ -56,6 +56,13 @@ text only: word tokens are left as heard (words are never re-timed or merged), a
 works from word tokens can therefore still show the original spelling. Speakers and times are never
 touched. With no replacements the file is byte-identical to before.
 
+## Silence phrases (#4025)
+
+A whole segment that is a stock Whisper silence phrase ("Thank you for watching", "you you you", an
+Amara.org credit; `TranscriptCleaner.isSilenceHallucination`) is not written to the sidecar, the same rule
+the clean transcript applies, so the viewer and the exports do not show it. Other segments keep their text,
+times, words and speakers. Sidecars written before this change still contain such segments.
+
 ## Edits (transcript viewer, #2951)
 
 Saving an edit in the viewer rewrites `<base>.segments.json` and `<base>.transcript.clean.txt` together

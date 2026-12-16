@@ -127,19 +127,23 @@ public enum TwoMeetingsSplit {
 
     // MARK: The policy
 
+    /// Rule 4: a channel's threshold between quiet and sound, or nil for a channel without speech.
+    /// Shared with `DayMap`.
+    public static func channelThreshold(_ samples: [Sample], gate: Float, minRange: Float,
+                                        _ value: (Sample) -> Float) -> Float? {
+        let sorted = samples.filter(\.measured).map(value).sorted()
+        guard !sorted.isEmpty else { return nil }
+        let low = sorted[Int(Double(sorted.count - 1) * 0.1)], high = sorted[Int(Double(sorted.count - 1) * 0.9)]
+        guard high >= gate, high >= minRange * low else { return nil }
+        return max(gate, (low * high).squareRoot())
+    }
+
     public static func suggestion(samples: [Sample], policy: Policy = .init()) -> Suggestion? {
         let duration = samples.reduce(0) { $0 + $1.seconds }
         guard duration >= policy.minDuration else { return nil }
 
-        // Rule 4: per-channel threshold, or nil for a channel without speech.
-        func threshold(_ value: (Sample) -> Float) -> Float? {
-            let sorted = samples.filter(\.measured).map(value).sorted()
-            guard !sorted.isEmpty else { return nil }
-            let low = sorted[Int(Double(sorted.count - 1) * 0.1)], high = sorted[Int(Double(sorted.count - 1) * 0.9)]
-            guard high >= policy.gate, high >= policy.minRange * low else { return nil }
-            return max(policy.gate, (low * high).squareRoot())
-        }
-        let micThreshold = threshold(\.mic), systemThreshold = threshold(\.system)
+        let micThreshold = channelThreshold(samples, gate: policy.gate, minRange: policy.minRange, \.mic)
+        let systemThreshold = channelThreshold(samples, gate: policy.gate, minRange: policy.minRange, \.system)
         guard micThreshold != nil || systemThreshold != nil else { return nil }
         func isQuiet(_ s: Sample) -> Bool {
             s.measured && (micThreshold.map { s.mic < $0 } ?? true) && (systemThreshold.map { s.system < $0 } ?? true)
@@ -224,14 +228,18 @@ public enum TwoMeetingsSplit {
 
     // MARK: The files
 
-    public enum SplitError: Error, Equatable { case nameTaken, clockMismatch, framesMissing }
+    public enum SplitError: Error, Equatable { case nameTaken, clockMismatch, framesMissing, tailNotPublished }
 
     /// Cuts a take that is still a `.part` in two at `cut.second.lowerBound`: `secondPart` receives everything
     /// from there to the end of the file and `part` is then replaced by everything before it, so no frame of
     /// the take is in neither half (`cut.first.upperBound` is not used: a cut with a hole is closed). Same file
     /// format, no resampling (`RecordingSplit.cut`). Both halves are written and counted before `part` is
     /// replaced; a failure (rule 8 included) leaves `part` as it was and no `secondPart`.
-    /// A crash between the two steps leaves the whole take plus the second half: nothing is lost.
+    /// Both halves are first written under hidden names that recovery of interrupted recordings ignores
+    /// (`.wav.part` only); the head replaces `part` (one atomic step) and only then is the tail renamed to
+    /// `secondPart`. So a crash or a quit during the long copies leaves the whole take as `part`, never the
+    /// whole take beside a tail (which recovery would save twice); the window between the replace and the
+    /// rename is one rename wide, and even then the tail is on disk under its hidden name.
     public static func splitPart(part: URL, cut: RecordingSplit.Cut, secondPart: URL) throws {
         let fm = FileManager.default
         guard !fm.fileExists(atPath: secondPart.path) else { throw SplitError.nameTaken }
@@ -242,18 +250,21 @@ public enum TwoMeetingsSplit {
         let seconds = Double(total) / rate
         guard abs(seconds - cut.second.upperBound) <= maxClockDrift else { throw SplitError.clockMismatch }
         let at = cut.second.lowerBound
-        let firstTemp = part.deletingLastPathComponent()
-            .appendingPathComponent(".split-first-\(UUID().uuidString).part")   // not a recording extension
+        let folder = part.deletingLastPathComponent()
+        let firstTemp = folder.appendingPathComponent(".split-first-\(UUID().uuidString).part")   // not a recording extension
+        let secondTemp = folder.appendingPathComponent(".split-second-\(UUID().uuidString).part")
         do {
-            let second = try RecordingSplit.cut(source: part, range: at...max(seconds, at), destination: secondPart)
+            let second = try RecordingSplit.cut(source: part, range: at...max(seconds, at), destination: secondTemp)
             let first = try RecordingSplit.cut(source: part, range: 0...at, destination: firstTemp)
             guard first + second == total else { throw SplitError.framesMissing }
             _ = try fm.replaceItemAt(part, withItemAt: firstTemp)
         } catch {
-            try? fm.removeItem(at: secondPart)
+            try? fm.removeItem(at: secondTemp)
             try? fm.removeItem(at: firstTemp)
             throw error
         }
+        do { try fm.moveItem(at: secondTemp, to: secondPart) }
+        catch { throw SplitError.tailNotPublished }   // the tail stays at its hidden name: never deleted
     }
 
     /// Typed notes re-timed for the two halves, by the same rule as `RecordingSplit.splitMarks`.

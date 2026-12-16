@@ -61,6 +61,24 @@ public enum StopSheetTemplate {
         return choices[selectedIndex].value
     }
 
+    /// `valueToSave` for a config with `summarise.untouched_sheet_auto` on: there a recording with no saved
+    /// template follows Auto, so a deliberate "Default from Settings" pick must write the Settings template
+    /// itself or it would be turned into Auto. A folder rule needs nothing (it wins over Settings anyway),
+    /// and a Settings value the key does not replace (none, auto, custom, empty, or a template Auto has no words for) needs nothing, so nothing is saved.
+    public static func valueToSave(choices: [Choice], selectedIndex: Int, config: Config, folder: String = "") -> String? {
+        let plain = valueToSave(choices: choices, selectedIndex: selectedIndex)
+        guard plain == nil, choices.indices.contains(selectedIndex), config.summarise.untouchedSheetAuto,
+              SummaryTemplateCatalog.folderTemplateID(folder: folder, map: config.summarise.folderTemplates) == nil,
+              SummaryTemplateCatalog.autoReplaces(config.summarise.template) else { return plain }
+        return config.summarise.template.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// True when the selected row is "Default from Settings" (no id of its own): a deliberate choice that the
+    /// sidecar records (`LanguageOverride.settingsRow`) when the key is off and so nothing else is saved for it.
+    public static func isSettingsRow(choices: [Choice], selectedIndex: Int) -> Bool {
+        choices.indices.contains(selectedIndex) && choices[selectedIndex].value == nil
+    }
+
     // MARK: Remembering the last pick per folder
 
     /// Lower-cased "/"-joined folder; "" (the recordings root) is its own key.
@@ -83,28 +101,38 @@ public enum StopSheetTemplate {
     /// How many recordings a fixed template must have been used for before the hint can show.
     public static let hintThreshold = 5
 
-    /// A recording as far as the hint cares: the template id its note used and the participants text.
+    /// A recording as far as the hint cares: the template its note used, what was asked for, which level named
+    /// it (`TemplateRecord`) and the participants text (only ever read, never shown).
     public struct UsedRecording: Equatable, Sendable {
         public let templateID: String
         public let participants: String
-        public init(templateID: String, participants: String) {
+        public let requestedID: String
+        public let source: String
+        public init(templateID: String, participants: String, requestedID: String? = nil, source: String = "settings") {
             self.templateID = templateID; self.participants = participants
+            self.requestedID = requestedID ?? templateID; self.source = source
         }
     }
 
-    /// One line for Settings, or nil. Shows when `summarise.template` is a fixed bundled template, at
-    /// least `hintThreshold` of the `recent` recordings used it, and none of their participants texts
-    /// points at that template (`TemplateAutoPick`: an "interview" template needs recruiter/candidate words).
+    /// One line for Settings, or nil. Shows only while `summarise.untouched_sheet_auto` is off, when
+    /// `summarise.template` is a fixed bundled template that Auto has words for, and at least `hintThreshold`
+    /// of the `recent` recordings were given exactly that template BY SETTINGS (not by a pick, the sheet's
+    /// "Default from Settings" row or a folder rule, not by Auto) and have a participants text with none of its words. Count and template name only.
     public static func hint(config: Config, recent: [UsedRecording]) -> String? {
         let fixed = config.summarise.template.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !fixed.isEmpty, fixed != SummaryTemplateCatalog.autoID, fixed != SummaryTemplateCatalog.noneID,
+        guard !config.summarise.untouchedSheetAuto,
+              !fixed.isEmpty, fixed != SummaryTemplateCatalog.autoID, fixed != SummaryTemplateCatalog.noneID,
+              TemplateAutoPick.hasRules(for: fixed),
               let template = SummaryTemplateCatalog.template(id: fixed, config: config) else { return nil }
-        let used = recent.filter { $0.templateID.lowercased() == fixed }
+        // A recording with no participants text says nothing about the meeting: it is not evidence either way.
+        let used = recent.filter {
+            $0.templateID.lowercased() == fixed && $0.requestedID.lowercased() == fixed && $0.source == "settings"
+                && !$0.participants.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard used.count >= hintThreshold else { return nil }
-        let matches = used.contains { TemplateAutoPick.pick(participants: $0.participants, transcript: "")?.id == fixed }
-        guard !matches else { return nil }
-        return "\"\(template.name)\" has been used for \(used.count) recent recordings whose participants do not look like it. "
-            + "Choose Auto to pick the template per recording."
+        guard !used.contains(where: { TemplateAutoPick.mentions(id: fixed, in: $0.participants) }) else { return nil }
+        return "\"\(template.name)\" (the Note template above) was used for \(used.count) recent recordings whose participants "
+            + "do not mention anything like it. Switch on \"Use Auto for recordings with no template chosen\", or set the Note template to Auto."
     }
 
     // MARK: Log line

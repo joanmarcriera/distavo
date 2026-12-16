@@ -15,7 +15,8 @@ import Foundation
 
 public struct RoleTermPack: Equatable, Sendable {
     public let id: String
-    /// Whole lowercase words in the participants line that select this pack.
+    /// Whole lowercase words (or space-separated phrases of adjacent words, e.g. "data centre") in the participants
+    /// line that select this pack.
     public let triggers: [String]
     public let terms: [String]
 }
@@ -47,6 +48,15 @@ public enum RoleTermPacks {
             id: "uk_tax", triggers: ["accountant", "accountants", "bookkeeper", "bookkeepers"],
             terms: ["HMRC", "VAT", "PAYE", "IR35", "SDS", "FreeAgent", "Qdos", "SIPP", "self-assessment",
                     "Companies House", "corporation tax"]),
+        // AI / HPC infrastructure (#3950): product and technology terms only, never a person's,
+        // client's or vendor's name, and no common word a summariser would bend toward (VAST, Bull).
+        RoleTermPack(
+            id: "ai_infra",
+            triggers: ["hpc", "gpu", "gpus", "datacenter", "datacenters", "datacentre", "datacentres",
+                       "data center", "data centers", "data centre", "data centres",
+                       "ai infrastructure", "ai factory", "ai factories"],
+            terms: ["GB300", "NVL72", "NVLink", "NCCL", "BlueField", "ConnectX", "InfiniBand", "Slurm",
+                    "Run:ai", "Lustre", "CDU"]),
     ]
 
     /// True when `text` is just a role trigger word ("accountant"), which is never a name worth seeding.
@@ -60,9 +70,30 @@ public enum RoleTermPacks {
     /// "tied"/"starting" toward them.
     public static func terms(forParticipants text: String?, packs: [RoleTermPack] = all) -> [String] {
         guard let text, !text.isEmpty else { return [] }
-        let words = Set(text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init))
-        let picked = packs.filter { pack in pack.triggers.contains { words.contains($0) } }
-        return Array(Vocabulary.normalisedTerms(picked.flatMap(\.terms)).prefix(maxTerms))
+        let ordered = text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+        let words = Set(ordered)
+        let picked = packs.filter { pack in
+            pack.triggers.contains { trigger in
+                let parts = trigger.split(separator: " ").map(String.init)
+                if parts.count <= 1 { return words.contains(trigger) }
+                return ordered.indices.contains { i in
+                    i + parts.count <= ordered.count && Array(ordered[i..<(i + parts.count)]) == parts
+                }
+            }
+        }
+        // One pack: its own first `maxTerms` terms, as before. Several packs share the cap fairly: one term from each
+        // in turn (a pack with few terms leaves its share to the others), duplicates across packs once.
+        let lists = picked.map { Vocabulary.normalisedTerms($0.terms) }
+        var seen = Set<String>()
+        var out: [String] = []
+        var round = 0
+        while out.count < maxTerms, lists.contains(where: { round < $0.count }) {
+            for list in lists where round < list.count && out.count < maxTerms {
+                if seen.insert(list[round].lowercased()).inserted { out.append(list[round]) }
+            }
+            round += 1
+        }
+        return out
     }
 }
 

@@ -157,6 +157,41 @@ enum AudioInputDevices {
     }
 }
 
+extension AudioInputDevices {
+    /// Is the input device with this UID muted, or at zero input volume? (#3930: the silent-microphone message
+    /// can then say so.) Reads the input-scope mute and volume of the main element and, where the device has no
+    /// main-element property, of each channel (many USB microphones expose volume per channel only). A device
+    /// without the properties, or one that is gone, is not muted. Property reads only: never the audio IO thread,
+    /// and nothing is written to the device.
+    static func isInputMuted(uid: String) -> Bool {
+        guard let id = deviceID(forUID: uid) else { return false }
+        let channels = min((try? id.readInputChannelCount()) ?? 0, 32)
+        var mutes: [UInt32] = []
+        var volumes: [Float] = []
+        // The main element (0) first; per-channel elements 1...n only when the main element has no such property.
+        for (selector, isMute) in [(kAudioDevicePropertyMute, true), (kAudioDevicePropertyVolumeScalar, false)] {
+            var elements: [UInt32] = [kAudioObjectPropertyElementMain]
+            var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeInput,
+                                                  mElement: kAudioObjectPropertyElementMain)
+            if !AudioObjectHasProperty(id, &addr) { elements = channels > 0 ? (1...UInt32(channels)).map { $0 } : [] }
+            for element in elements {
+                var a = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeInput, mElement: element)
+                guard AudioObjectHasProperty(id, &a) else { continue }
+                if isMute {
+                    var value: UInt32 = 0
+                    var size = UInt32(MemoryLayout<UInt32>.size)
+                    if AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr { mutes.append(value) }
+                } else {
+                    var value: Float32 = 0
+                    var size = UInt32(MemoryLayout<Float32>.size)
+                    if AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr { volumes.append(value) }
+                }
+            }
+        }
+        return MicInputMute.isMuted(muteFlags: mutes, volumes: volumes)
+    }
+}
+
 enum CaptureError: LocalizedError {
     case setup(String)
     case coreAudio(String, OSStatus)

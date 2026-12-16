@@ -488,3 +488,302 @@ On a copy of the data, launched with `DISTAVO_TEST_OPEN=settings,queue`.
 4. **Off means off.** Switch it off in Settings and Save while a recording is waiting: nothing is processed until "Process now".
 
 Steps 1 to 3 were checked on 2026-11-27 in a running Debug build; step 4 only with nothing waiting (the rule itself is `PausePolicy.rescansAfterSettingsSaved`, unit-tested).
+
+## Day mode (2026-12-03, Direct only; `docs/day-mode.md`)
+
+Not checked by anyone yet: the tests are headless. Use a Debug build of the Direct edition; quit the installed Distavo first.
+
+1. **Off by default.** With your current settings the menu has no "Record the Day" and Settings > Recording has a
+   "Day mode" section with one button, "Allow on This Mac…". The App Store build has neither.
+2. **The question.** The button asks; Cancel is the default; "Allow on This Mac" without the tick changes nothing.
+   With the tick and Save, the menu gains "Record the Day". `watcher-config.json` holds `day_mode.allowed_machine`
+   (64 hex characters, not the hardware id).
+3. **First real day: do not delete yet.** Switch "Delete sessions in which my voice is not heard" OFF. Make sure
+   "Recognise remembered voices" is on and your own voice is remembered under the name in Settings > General.
+4. **Record.** Record the Day > For 2 Hours. Talk, stay silent for 5 minutes, take a call, play a video without
+   speaking. Expected: one note per stretch of talk, no question, no silence notice; the menu's Stop item shows
+   "day · N sessions"; the silent stretch leaves no file.
+5. **Read the notes.** A session with you in it has no "Day mode" line. The video-only session says "your voice was
+   not heard in this session. It was kept because deleting such sessions is switched off". A session marked
+   "no voice was clearly yours" means the thresholds (0.60 / 0.30 in `DayModeVoiceCheck`) need measuring: note it.
+6. **Then delete.** Switch the toggle on, repeat step 4. The video-only session leaves no recording, no transcript
+   and no note; "Write Today's Day Log" lists it under "Day mode" with its time.
+7. **Stop and Quit.** Stop during a day ends the day (notification "Day recording finished"). Quit during a day:
+   after relaunch the last take is processed as a day session; the day does not resume.
+
+After 4 Dec 2026 (first real day), check on the next one, in `~/Library/Logs/Distavo/distavo.log`:
+
+- every session that was judged has a `Day mode check: …` line with a score and no name;
+- every take that ended has a `Day recording levels: …` line;
+- with deleting off, a session without words is listed under the too-short recordings in the menu, raises no
+  notification and is not counted as failed.
+
+## Scheduled recording (Vikunja #4004-#4008)
+
+Signed Direct build, a real calendar with a Meet and a Teams or Zoom meeting, Calendar access allowed (Settings > Recording >
+Scheduled recording). Spec: `docs/scheduled-recording.md`. With the switch off none of the below may happen: no menu item
+"Today's Meetings...", no notification, no calendar prompt. Headless can only drive steps 1-2 through
+`DISTAVO_TEST_SCHEDULE` in a test home; everything involving EventKit, notifications and a real call is by hand.
+
+1. Settings > Recording > Scheduled recording: switch on. The access row, "Morning summary at", "Meetings with no choice" and "Stop"
+   appear; "Allow calendar access..." asks macOS once; reopen Settings and the values persisted. Search "digest" finds the Recording
+   pane. The menu bar menu now has "Today's Meetings...".
+2. Digest: set the time two minutes ahead. One notification "You have N meetings today" with Open; Open (and a plain tap) opens
+   Today's Meetings. Per row choose Skip, Remind me, Record automatically; "Always" on a recurring meeting. Relaunch: the choices
+   persist and no second digest appears the same day. A Mac asleep at the time: it appears after wake. No notification on a day with no meeting.
+3. Remind: a notification about a minute before the start reads "<title> starts in about a minute. Record?" with a Record button;
+   pressing it starts a recording.
+4. Automatic: with Meeting detection on, join the call 7 minutes late; recording starts when the call app holds the mic, not at the
+   calendar start, and "Recording started: <title>" appears saying how to stop. Do not join at all: after about 10 minutes you get a
+   reminder instead of a recording of an empty room. With detection off it starts at the event start.
+5. Overrun: a 30-minute meeting that runs 45 is not cut at 30. Settings "Stop" = "When the call ends": a recording the schedule
+   started (automatic, or the reminder's Record) stops about a minute after you leave a Zoom or Teams app call, with Meeting detection
+   on AND off (a Meet call in a browser only with Meeting detection > browser option on; with it off nothing stops it);
+   a recording you started from the menu in the same meeting is NOT stopped; an in-person meeting (no call app) is not stopped.
+   Settings "Stop" = "Ask me": at the scheduled end ONE notification "<title> was due to end. Still recording." with Stop and Keep
+   Recording; a plain tap does nothing; Keep Recording leaves it running and the same question comes once more 30 minutes later,
+   then never; Stop ends the recording and the usual "Who was in this meeting?" question follows. Stop the recording by hand
+   first: the question disappears and an old Stop button (Notification Centre) ends nothing. A hand-started recording gets no question.
+9. No notification permission (System Settings > Notifications > Distavo off): no digest and no "Recording started"; an automatic
+   meeting does NOT start by itself; the menu bar menu shows "Now: <title> - Record" from a minute before the start to the
+   scheduled end and pressing it records (and, with "Ask me", is asked at the end only if notifications are on). Allow
+   notifications again: the digest appears the same day if it had not been shown. With notifications allowed, a reminder you
+   ignored also leaves the "Now: ... Record" line until the meeting ends.
+10. One banner per call, never none: Meeting detection on, a "Remind me" meeting with a Meet/Zoom/Teams link. The reminder comes
+   at start - 1 min. Join the Zoom/Teams app call 1, then 3 minutes after the start (separate days): the menu bar menu shows
+   "Record this call" and "Now: <title> - Record", and only the reminder banner appeared. Join 7 minutes after: detection's banner
+   also appears (the reminder is over 5 minutes old). Press "Not now" on an unrelated call offer at start - 4 min: the meeting's
+   reminder still comes. An in-person meeting (no link) reminded, then an unrelated call: detection's banner appears.
+11. Back-to-back meetings, call-end stop: meeting A (Zoom) runs over; B's scheduled recording starts while A's call is still on;
+   hang up A two minutes later: B keeps recording. Join B's own call for a couple of minutes and leave: B stops about a minute later.
+   Pressing Record on a reminder after its meeting ended starts an ordinary recording that no call ends and nothing asks about.
+6. Pause watching on: an automatic meeting becomes a reminder. Already recording: nothing new starts and no reminder is lost for later.
+7. Meetings declined, cancelled, all-day, or invited-but-unanswered are not listed. A meeting titled with `/` or control characters is
+   shown cleaned and never appears in a note's prompt.
+8. Record the results (date, build, each step pass or fail) in a comment on Vikunja task 4008.
+## Names later: "Ask Me Later" and dropped files (2026-12-05, `lane/names-later`)
+
+Not checked by anyone: the tests are headless, and notifications and the modal form need a signed Debug build. Use a copy of
+the data (`DISTAVO_TEST_HOME`, see "Test home on a copy"); never `open distavo://...`.
+
+1. **Both off by default.** Settings > Recording > "Names later" shows two switches, both off. With both off the question
+   after a recording has two buttons (Save, Skip) and no extra row, exactly as before.
+2. **Ask Me Later.** Switch the first one on. Stop a recording. The question now has a third button "Ask Me Later" and a row
+   "If you ask me later:" (15 minutes first, then 5 minutes, 1 hour, After my next call). Press it with 5 minutes.
+   Expected: the recording is processed at once without names (a note appears); `work/<base>.ask-later.json` exists.
+3. **The reminder.** After 5 minutes a notification "Who was in your HH:mm meeting?" appears. It does not appear while a
+   recording runs or the question of another recording is open (it waits and comes after). Click it: the same form opens
+   ("Who was in this meeting?", no language row). Add a participant and Save: a notification "Note regenerated" follows, a
+   `.prev-` backup of the note exists, the note names the participant, the `.ask-later.json` is gone.
+4. **Ignored twice.** Ignore the first reminder: a second comes 30 minutes later; after it nothing more is asked, the
+   `.ask-later.json` stays, and the menu shows "1 meeting needs names…" (only then). Clicking it opens the form for the oldest.
+   With notifications switched off in System Settings, a due reminder is not counted: switch them on and it arrives.
+5. **After my next call.** Choose it. Record and stop another call: about 90 s after that stop the reminder arrives (the
+   other recording's own question comes first). A day-mode session or a quit does not count as the next call.
+6. **A calendar rename.** With calendar matching on, choose Ask Me Later on a take that gets a calendar title: the sidecar
+   is renamed with the recording (`<new base>.ask-later.json`) and the reminder still opens the right recording.
+7. **Quit with a reminder pending.** Quit and relaunch: the reminder still comes (the timer is re-armed at launch).
+8. **Dropped file.** Switch the second option on. Copy a phone recording (not named `Meeting ...`) into the recordings
+   folder. Expected: it is processed at once and a notification "Who is in <file>?" appears; clicking it opens the form with
+   a line saying where the prefill came from. If a recording of the same call has a sheet, the first note already uses the
+   copy (`notes.link_duplicate_calls`) and the form opens on that saved sheet. Saving a change updates the note. Dropping the
+   same file name again, or restarting, does not ask again (`<base>.sheet-offered.json`).
+9. **Not asked.** A recorder take (including a calendar-renamed one and both halves of a split), and four or more files
+   dropped together, are not asked; the four are marked, so a later pass does not ask about them.
+10. **Late form keeps what it does not show.** Type people in Quick Notes, answer Ask Me Later, then at the reminder add one
+   person: the Quick Notes people are still in the participants line. Change only the note language or template in the late
+   form: the note is regenerated, and the notification says the previous version is kept as a .prev- copy.
+11. **Ask Me Later off.** With the option off, stopping a recording lists nothing and no reminder comes for an old entry.
+    Switch it off in Settings while "N meetings need names…" shows: the item disappears at once; switch it on: it returns.
+12. **Named owner.** Set the note owner to your name (Settings > General), record, answer the question with a role and one
+    other person. Ask Me Later again for the next recording and open its late form after answering the first: the role
+    field shows the last role. In a late form that only changes the meeting terms, the participants line in the note's
+    sheet (`work/<base>.speakers.json`) is unchanged.
+13. **Two regenerates at once.** Answer a late form while a regenerate of the same note is running: the note is updated
+    when that one ends, or a notification says "Names saved. Regenerate the note to apply them."
+
+## App tour (2026-12-05, `lane/tour`; `docs/app-tour.md`)
+
+What headless tests cannot show: the window, the keys, the buttons, the launch. Planner rules and catalogue invariants
+are `AppTourTests`. Use a Debug build on a COPY of the data (`DISTAVO_TEST_HOME`, see CLAUDE.md "Testing on a copy of the
+data"): UserDefaults is shared with the installed app, and a test home never writes `tour.lastSeenVersion`.
+
+1. Full tour: `--env DISTAVO_TEST_OPEN=tour`. Window "Welcome to Distavo", about 520 x 420, first step "Recordings become notes"
+   with a large symbol, "Step 1 of N", dots, Back greyed. Return and the right arrow go to the next step, the left arrow goes
+   back, the last step's button reads "Done" and Return closes the window; the app leaves the Dock again (no other window open).
+   N is 11 in Direct and Setapp, 10 in the App Store build (no "Remembered voices" step there); on macOS 14.0 to 14.3 (no
+   built-in recorder) one less ("Record a meeting" is left out, as are the recorder steps in What's New). Read every step against the app:
+   each menu item and Settings place it names exists in THIS edition.
+2. Show Me, per step: "Drop files into the watch folder" opens the recordings folder in Finder; "The Processing Queue" opens the
+   queue; "The Notes window" and "People pages" open Notes; "Engines and languages", "Remembered voices" (not App Store) and
+   "More you can switch on" open Settings on Transcription, Transcription and Recording; "Your files and your privacy" opens the notes
+   folder. The tour stays open and moves beside the window it opened (left of it when there is room, else right, else the left
+   edge of the screen): it never covers the opened window; it is an ordinary window (not above other apps). Settings opened
+   from the tour while it already has another pane selected switches to the named pane. Esc closes the tour; choosing Help >
+   Take the Tour… while it is open only brings it to the front on the same page; What's New… while the full tour is open
+   replaces it.
+3. What's new: `--env DISTAVO_TEST_OPEN=whatsnew --env DISTAVO_TEST_TOUR_CURRENT=1.24.0`: window "What's New in Distavo 1.24.0",
+   steps Scheduled recording ... "The tour, from the Help menu", the checkbox "Show what's new after an update" at the bottom (in a
+   test home it is held in memory only: it resets when the app restarts). Direct has "Day mode"; the other two editions do not. Without the CURRENT variable
+   a 1.23.0 build shows the 1.24.0 steps anyway (newest version with steps).
+4. Upgrade path: `--env DISTAVO_TEST_TOUR_CURRENT=1.24.0 --env DISTAVO_TEST_TOUR_LAST_SEEN=1.23.0` opens what's new by itself after
+   launch; with `=1.24.0` or `=1.25.0` nothing opens; with `=none` (a user who had the app before the tour) the 1.24.0 steps open.
+   The opt-out cannot be checked in a test home (the checkbox is not kept): in a normal run untick it in the What's New
+   window, and the next upgrade (or the first variant above on a real data folder) opens nothing; tick it again afterwards.
+5. Help menu (menu-bar icon > Help): "Take the Tour…" and "What's New in This Version…" are the first two items, then a divider and
+   the old texts. With the checkbox unticked both still open their windows. In a build whose version has no steps, "What's New in
+   This Version…" shows the newest version's steps; with a catalogue without any, "Nothing new to show for this version." and a
+   "Take the Full Tour" button that opens the full tour.
+6. First run (needs a clean user, e.g. the clean-Mac VM, `docs/manual-checks-1.17.md` "clean-Mac"): the Settings window opens,
+   the welcome notification arrives, and the full tour opens in front of Settings; quit and relaunch: no tour. Then, with a
+   recording started from the menu before launch of the check (or the tour due while recording): nothing opens, and the next
+   launch shows it.
+
+## Silent microphone: buttons on the warning (Vikunja #3930, 2026-12-06, `lane/mic-actions`)
+
+Everything a headless test cannot show: a signed build, a real notification, a real muted microphone. The decision logic
+(`MicNotice.swift`: which buttons, the chooser list, stale clicks, the mute verdict) is unit-tested; this is the glue.
+Use a call (or any audio playing on this Mac) so the system side is audible while the microphone stays silent. Each of the
+three editions has the same code; check once in Direct, then that the App Store build opens System Settings from the button
+(sandbox) and that the notification buttons appear there too. Do not run a Debug build on the real data (`DISTAVO_TEST_HOME`).
+
+1. Muted input: in System Settings > Sound > Input drag the input volume to zero (or use a USB microphone's mute switch), record
+   with sound playing. After about 10 s: "Your microphone is silent" with the text "<device> is muted or its input volume is zero."
+   (this is the first time the muted reading reaches the message; a device without a mute or volume property says "Nothing is
+   coming in from ..." instead), buttons Switch Input…, Open Microphone Settings (opens the Sound pane, where the volume and mute
+   are) and Ignore. Unmute: the notification is withdrawn and the menu label too.
+2. Permission denied (System Settings > Privacy > Microphone, switch Distavo off, then start a recording and let the call play):
+   buttons Open Microphone Settings and Ignore only, no Switch Input…. Open Microphone Settings opens Privacy > Microphone.
+   With the permission not yet answered the same two buttons appear. Quit Distavo, let a warning stay in Notification Center,
+   relaunch and click Open Microphone Settings on that old warning: it still opens (the click that launches the app is served).
+3. Wrong input (built-in microphone covered, or a second USB input): buttons Switch Input…, Open Microphone Settings, Ignore.
+   Open Microphone Settings opens the Sound pane. **UNVERIFIED:** the Sound URL has no anchor
+   (`x-apple.systempreferences:com.apple.Sound-Settings.extension`); if it lands elsewhere on this macOS, fix `MicSettingsTarget`.
+   With ONE input only (disconnect everything else, built-in microphone only) there is no Switch Input… button.
+4. Switch Input…: a small window (not a modal alert) lists the real inputs by name, the current one marked "(current)", no
+   BlackHole/Loopback/Zoom audio/Distavo entries; the first other input is preselected. The warning leaves the Notification Center
+   when it opens. A second click on Switch Input… (another copy of the warning, or the button again) brings the same window
+   forward, never a second one. While it is open the menu bar, the elapsed time and Stop keep working: NOTHING is paused (a
+   modal alert would have paused the write-health stop, the length cap, silence detection, call-end stop and the scheduled-end
+   question). Switch: a "Microphone switched" notification, the menu shows the new input name, the microphone channel has the
+   other input from then on (about a second of gap), the macOS default input is unchanged. Stop: the note's footer reads
+   "Microphone: started on <first>; ended on <second> after the input was switched during the recording." (and
+   `<base>.input.json` has `"manual": true`). Two inputs with the same name show "(2)". If the chosen input is also silent, ONE
+   more warning arrives about 10 s later; if `recording.mic_auto_switch` is on it does not move the microphone again after a
+   hand choice (the owner chose).
+5. Things that change while the chooser is open (the menu is reachable, the chooser is not modal): (a) leave it open, stop the
+   recording from the menu: the window closes by itself and nothing is switched. (b) Leave it open for 60 s: it closes
+   by itself, nothing changes (same as Cancel). (c) Unplug the input you are about to choose, then press Switch: one notification
+   "That input is no longer available", nothing changed. (d) End the call with "stop when the call ends" on while the chooser is
+   open: the recording stops after its 60 s as usual and the window closes. Clicking Switch Input… on an OLD warning left in
+   Notification Center after the recording ended: "The recording has ended"; during a NEWER recording: "That warning was for an
+   earlier recording" and the new recording's input is untouched. Ignore on an old warning does nothing.
+6. Ignore: the label "mic silent" goes and there is no second warning for this recording. With `recording.mic_auto_switch` on, the
+   automatic fallback is NOT switched off by Ignore (the same as Keep Recording on a silence notice): it still moves to the next
+   input if the microphone stays silent, and may still post its own "No microphone is picking up sound" when every input is silent.
+7. Failed switch: choose an input that cannot be opened (a Bluetooth headset that just dropped): "Could not switch the microphone",
+   the old input is still recording. If the old one cannot be restored either, the recording is saved and ended ("Recording stopped
+   — microphone lost"), the same as the automatic path.
+8. Day mode and `mic_silence_warning_seconds` = 0: no warning, no buttons (unchanged).
+## Mark New Meeting (`recording.new_meeting_marker`, Vikunja #6668 part a)
+
+Headless tests cover the marks, which of them survive, the cut points, the cut itself and the sidecar routing
+(`NewMeetingMarksTests`, `NewMeetingMarksFileTests`). They cannot prove the menu item, the global hotkey, the icon cue, that
+the tick clock lines up with a real file, or the speakers windows. Run on a copy of the data (`DISTAVO_TEST_HOME`, Debug
+build), never the real folder. Off by default: Settings > Recording > "Offer Mark New Meeting while recording".
+
+1. Option off: during a recording the menu has no "Mark New Meeting" and the shortcut does nothing. Switch it on during the
+   recording: the item appears.
+2. Record two real conversations back to back with no pause, over a minute each. Click "Mark New Meeting" when the second
+   begins: the menu now reads "Remove Last New-Meeting Mark (1 set)" and the log has "New-meeting mark 1 at mm:ss".
+   Stop. "Who was in meeting 1 of 2? (until mm:ss)" then "...2 of 2? (from mm:ss)" follow; the second is not pre-filled.
+   Two files, the second named by its own start; play the join: no word lost, the lengths add up to the take.
+3. Remove Last New-Meeting Mark takes a click back (count falls, item disappears at 0). A take with a removed mark is saved whole.
+4. Three meetings, two marks: three files and three questions. Quick Notes and key moments typed in each are under that part's base.
+5. A mark under 30 s from the start, the end or another mark is dropped (log line with numbers only), the rest used.
+6. Hotkey: tick "Mark with a keyboard shortcut" (default ctrl-opt-cmd N): pressing it from another app marks and flips the
+   menu-bar icon for a moment, silently. Set it equal to the key-moment or record shortcut: Settings shows a warning.
+7. Stops: manual and call-end ask per part. Silence auto-stop and the length limit cut without asking and still post their notice.
+   Quit while recording with a mark: no question, saved whole (log "saved as one") and recovered as one at the next launch.
+8. "Was this two meetings?" is not asked when a mark was set. Day mode (Direct): no menu item.
+9. Cut point: press the mark a few seconds after a real pause between calls; the cut should be in the pause (within 10 s).
+10. Regression of the OLD quiet-gap split (its `finishAsTwo`/`finishHalves` were rewritten for N parts in this lane): with the
+    marker option OFF and "Ask whether a long recording was two meetings" ON, repeat steps 1-5 of "Was this two meetings?"
+    above. Expected, exactly as before: the question, "Who was in the first meeting? (until mm:ss)" and "...second meeting?
+    (from mm:ss)", two files, sidecars of the second half under its base. Then once with BOTH options on and one mark set:
+    only the marks are used and the question is not asked.
+11. Little disk room (a small volume or a nearly full one): with marks set, Stop saves the recording as one and posts "Not
+    enough disk space to split the recording"; Notes > Split Recording… cuts it once there is room. The same notice appears for
+    the quiet-gap split.
+12. While the parts are being cut (a few seconds for a long take), starting a recording says "Still saving the last recording".
+13. Option switched off in Settings during a recording that already has a mark: the item "Mark New Meeting" goes, "Remove Last
+    New-Meeting Mark" stays, and Stop still cuts at the mark.
+
+## Recording size: 16-bit takes, compaction, low-disk line (Vikunja #6670, 2026-12-06, `lane/recording-size`)
+
+Only a signed build with a real recording shows these. Use COPIES in a test home for the compaction (`DISTAVO_TEST_HOME`,
+see "Testing on a copy of the data" in CLAUDE.md); never run it on the real recordings first.
+
+1. **16-bit take.** Settings > Recording > Recording size shows "Compact (16-bit ...)" selected on a fresh install and on a
+   config that never picked a format. Record 2 minutes. `ls -l` the file: about 11.5 MB per minute (stereo 48 kHz), half of the
+   old 23 MB. `afinfo <file>`: `caff`, 2 ch, 48000 Hz, Int16. The note is produced as usual; its footer is unchanged.
+   Pick "Full quality" in Settings, Save, relaunch: it stays Full (`storage_format_chosen` is in the config). Record again: Float32.
+2. **Compaction on copies.** Copy 3-4 finished 16-bit takes with their notes into a test home. Settings > Recording >
+   "Compact recordings (lossless)": status counts "n of m", the files get smaller (`ls -l`), names are unchanged, `afinfo` says
+   `alac`, the transcript viewer plays them and seeking works, Voices clips and "Regenerate" work, "Process now" does not
+   treat them as new, the log has one line "Recording compaction: ..." with numbers only. Click Stop mid-way: no `.compact-*.caf`
+   is left in the folder; click again: it continues. Start a recording while it runs: it stops before the next file.
+   A pre-1.24 Float32 take is reported as "left as it was" and is byte-identical (`shasum` before and after).
+3. **Suggestion.** With a convertible recording present and the suggestion not yet dismissed (`defaults delete` the keys
+   `distavo.compactionOffered` and `distavo.compactionOfferScanAt`), launch: after the first scan the menu shows "Make N recording(s)
+   smaller…" (no dialog; hidden while recording), its button opens Settings > Recording; "Hide this suggestion" ends it. Start a
+   recording while a file is converting: the conversion stops within a second and the file is unchanged. An imported RIFF `.wav` is
+   reported "left as it was".
+4. **Low-disk line.** Fill the volume (or point the recordings folder at a small volume) to under 25 GB free: within about a
+   minute the menu shows "Low disk space: N GB free"; it disappears when space is freed. App Store edition: confirm it still reads
+   the folder's volume with the security-scoped bookmark.
+5. **Over 4 GB.** An 8 h recording is about 5.5 GB; check it finalises, balances and transcribes (CAF has no 4 GB limit; only
+   arithmetic and the header layout are tested headless).
+6. **Convert old recordings to 16-bit (2026-12-07, lossy; headless tests use a fake Bin, so the real Bin, the alert and a real take are only shown here; Direct and Setapp only: the App Store edition has no such button, tour step or controller entry, check that too).** Test home with COPIES of 2-3 finished pre-1.24 Float32 takes (`afinfo`: Float32) and one 16-bit take, plus their notes. Settings > Recording:
+   - The "Convert old recordings to 16-bit…" button is greyed until the box "I understand this is not lossless and cannot be redone from the converted file" is ticked. The box is unticked again after closing and reopening Settings and after a pass starts.
+   - The button shows a progress wheel, then an alert ON the Settings window (not a separate modal) with the count and size ("at least" with 1000+ files), that it is not lossless, that loud peaks beyond full scale are clipped, that originals go to the Bin and space is freed when the Bin is emptied. "Convert" is red, "Cancel" cancels (Escape too); look at which button Return triggers and report it, nothing depends on it. Start a recording while the alert is open: the menu-bar timer, the recording and its stop reasons keep running (a modal would freeze them).
+   - Convert: status "Converting recordings to 16-bit: n of m" (m = the Float32 takes only), each file ends about a quarter of its size, same name, same dates, `afinfo` says `alac` with 16-bit source data, the transcript viewer plays it and seeking works. Each original is in the Finder Bin, visible without any setting, as `<name> (32-bit original).caf` (open one: it is the old Float32 take). "Put Back" restores that file beside the recording, NOT as the recording; the next pass (either button) says how many such files there are ("the 32-bit original of a converted recording; delete it or keep it"), deletes nothing, and refuses to convert a take whose original copy is there. No `.distavo-original-*` or `(32-bit original).caf` file is left beside the recordings after a successful run (`ls -a`). The log has one line "Recording conversion to 16-bit: ..." with numbers only. The 16-bit take is not counted.
+   - Stop mid-way: no `.compact-*.caf` left, the file in hand is unchanged and not in the Bin; click again to continue. Each pass disables the other button.
+   - Not enough free space (a small volume): the pass stops at the first file that does not fit, the status says to empty the Bin and click again; after emptying the Bin it continues.
+   - A volume with no Bin (an external or network volume): the pass stops at the first file, nothing is deleted, the original is back at its place byte-identical, the status says the Bin cannot be used.
+   - A leftover `<name> (32-bit original).caf` (or a hidden `.distavo-original-<name>.caf`) beside a recording, put there by hand or by Put Back: the next pass of EITHER button says how many there are (status and log), never deletes it, and refuses to convert a take whose name it carries. A file with the visible name appearing while a pass runs stops the pass with the original kept.
+   - A take with heavy clipping (more than 0.01 % of samples, or 16 in a row, beyond full scale) is left as it was.
+   - Older takes in a WAV container (2026-12-08; `afinfo` says `File type ID: WAVE`, also the one over 4 GB, `RF64`/`BW64`): a COPY that still has the recorder's name ("Meeting yyyy-MM-dd HH.mm.ss.wav") is counted in the alert and converted like the others (afterwards `afinfo` says `caff` and `alac`; the Bin's `(32-bit original).caf` is the WAV file and still plays); the same file renamed to anything else is not counted and is byte-identical after the pass; the lossless button never touches either.
+   - Compare the converted take to the original by ear on a loud passage and run Regenerate on its note: same words.
+
+## Summary template default and record (2026-12-06, Vikunja #6667)
+
+Headless tests cover the resolution, the sheet row value, the record and the hint. They cannot prove the sheet, the Settings text or the log file. Run on a copy of the data (`DISTAVO_TEST_HOME`, Debug build), never the real folder. Setting: Settings > Notes > Templates > "Use Auto for recordings with no template chosen" (`summarise.untouched_sheet_auto`, off for existing configs, on for fresh installs).
+
+1. Key off, Note template = Interview: record a short call about an onboarding project, press Skip on the question. The note is an Interview note; the log has "Summary template for <base>: Interview".
+2. Switch the key on, repeat with Skip: the note follows the participants or the standard layout, the log says "(auto, matched ...)". Drop an audio file into the recordings folder: same.
+3. Key on, stop a recording and leave the template row on its first row (Auto): the note is Auto-picked. Choose "Default from Settings (Interview)" instead: the note is an Interview note (the sheet wrote the template itself). Choose Stand-up: Stand-up. A folder rule still wins when nothing is picked.
+4. Key on and Note template None, Auto, Custom or a template Auto has no words for (UK contracting call, Interview debrief, Sales call log): nothing changes for an unpicked recording. Key on, Note template Interview, an unpicked call whose participants give Auto nothing to go on: a standard note, the same as the question's own Auto gives (not an Interview note).
+5. `<base>.transcript.meta.json` in the work folder holds `template_requested`, `template_resolved`, `template_source` (ids only) after a run and after Regenerate; its `dominant_language` is still there. Regenerate a Catalan note: it stays Catalan.
+6. Hint: key off, Note template Interview, five or more recent unpicked recordings whose participants lines have no interview words: one line under the toggle names the template and the count, never a participants text. A recording with "recruiter" in its participants, a key switched on, or a different template removes it. No hint appears on a copy with no new recordings.
+7. Regenerate a note made before the key was switched on, with the key now on and no template chosen in the Regenerate sheet: it keeps the template it was written with (the log says which). A note from before this change (no `template_*` fields) is resolved as before. Choose a template in the sheet: that one is used. No new `.transcript.meta.json` appears for a note that had none, or for a `@` variant.
+8. Pick "Default from Settings" on the question with the key off: `<base>.language.json` gains `summary_template_settings_row` (nothing else), and that recording never counts towards the hint. The activity log has one "Summary template for ..." line per note written, not one per deferred retry.
+9. "What's New" shows the "Auto for recordings with no template" step once.
+
+## Day map (2026-12-09, `lane/day-map`; design `docs/superpowers/specs/2026-12-09-day-map-design.md`, amendment A)
+
+Headless tests cover the rule (`DayMap`), the writer (`DayMapCut`) and the window's wording (`DayMapStop`). Nobody has run the stop path, the window, the notifications, the quit cases or the late-answer path with a real recording. All of it needs a signed Direct build on a COPY of the data (`DISTAVO_TEST_HOME`, see "Testing on a copy of the data"); never the real recordings folder.
+
+1. Option off (default): Settings > Recording > Day map shows the toggle off. Record 5 min with a quiet gap and Stop: the stop path, the question and the log are exactly as before; no "Day Map…" menu item exists; the log has no line starting "Day map".
+2. Switch "Show a day map when a long recording stops" on. Record a take of about 90 min or more with two conversations (talk on both sides), a stretch of your own talk and a quiet minute or more (or play a prepared file through the recorder). Stop from the menu: the "Day Map" window opens, NON-modal (the menu bar still answers), with the timeline, one row per part and the buttons Save as One Recording and Cut and Save. "Was this two meetings?" is NOT asked.
+3. While the proposal is open a Names-Later reminder waits (no form opens over the window). Start a NEW recording from the menu: the proposal closes, the earlier take is saved as one with NO question, the new recording starts, and the log says "Day map: a new recording started, the earlier one is saved as one".
+4. Repeat step 2 and leave the window alone for 10 min: the take is saved as one with no question, the window closes, the log says nobody answered. Repeat and close the window with its title-bar button: that is "Save as One Recording" (the ordinary "Who was in this meeting?" question follows).
+5. Repeat step 2, change a row with the Conversation / Day log / Leave out menu, merge a row with the previous one, and check the timeline recolours; press Cut and Save. The window says it is cutting, then shows the day: one row per recording with clock range, length, kind and status (Waiting, Transcribing, Note written, Failed). A notification says "Saved as N conversations and a day log". Cut and Save is disabled when fewer than two files would result.
+6. In the recordings folder: one `Meeting <time>.wav` per conversation and one for the day log, named by their own start; no `.split-*.part` temp file is left; the original take is gone. Play each file and check start and end are where the window said (the recorder's finalise balances and trims each part, so lengths can differ from the take by trimmed silence; the parts cannot rebuild the take sample for sample).
+7. In the work folder: `<base>.daymap.json` for every part, `<base>.daylog.json` and `<base>.language.json` (template `day_log`) for the day log, typed Quick Notes and key moments moved to the part their time falls in, typed people kept for the FIRST conversation only. No speakers question appeared for any part.
+8. In the day window, type names into "Who was there?" of a conversation and press Return or click away: the log says "who was there saved" (no names in it); a note that already exists is written again and the previous one kept as `.prev-`; one still waiting reads the names when it is processed. Clearing the field does not remove saved names. Open Note opens the note.
+9. Close the day window and reopen it with "Day Map…": it shows the same day rebuilt from the records, with the saved names. Switch the option off: the item disappears and nothing is scanned.
+10. Disk full: with less free space than the take needs plus 10 %, Cut and Save saves the take as one with the "no room" notice. Make a destination name collide (a file with the first part's name): saved as one with the failure notice and no `.daymap.json` left behind.
+11. Quit while the proposal is open: relaunch, the take is recovered as ONE recording and the people typed in Quick Notes come back. Quit during the cut (a long take): relaunch, the take is recovered whole; hidden `.split-*` temp files may remain; the Day Map menu does not list parts that were never published.
+12. With a scheduled meeting about to start while the proposal is open, the scheduled recording starts (the open window does not count as busy) and the proposal is saved as one quietly.
+13. The toggle appears in Settings > Recording in Direct, App Store and Setapp; no Sparkle or donate text was added.

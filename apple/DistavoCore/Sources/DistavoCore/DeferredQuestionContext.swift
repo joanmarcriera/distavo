@@ -13,8 +13,8 @@
 import Foundation
 
 public struct DeferredQuestionContext: Equatable, Sendable {
-    /// "Teams, 15:15–15:30, 15 min".
-    public var contextLine: String
+    /// "Teams, 15:15–15:30, 15 min"; nil when the start of the recording is not known.
+    public var contextLine: String?
     /// The matched calendar event's title, cleaned; nil without a match or when nothing printable remains.
     public var eventTitle: String?
     /// Plausible attendee names only (at most `maxAttendees`).
@@ -29,12 +29,18 @@ public struct DeferredQuestionContext: Equatable, Sendable {
     public static let maxNotes = 5
     public static let maxMoments = 5
     static let maxTitleChars = 100
+    /// One transcript line, one note, one key moment label, one speaker label (after cleaning).
+    static let maxLineChars = 140
+    static let maxLabelChars = 40
+
+    /// False only when the form would have nothing to put above its fields (no start time known and nothing else).
+    public var hasAnythingToShow: Bool { contextLine != nil || !isEmpty }
 
     public var isEmpty: Bool {
         eventTitle == nil && attendees.isEmpty && typedNotes.isEmpty && keyMoments.isEmpty && speakers.isEmpty
     }
 
-    public static func build(callApp: String?, recordingStart: Date, durationSeconds: Double, timeZone: TimeZone,
+    public static func build(callApp: String?, recordingStart: Date?, durationSeconds: Double?, timeZone: TimeZone,
                              calendar: CalendarMatch?, scratchpad: ScratchpadNotes?, bookmarks: RecordingBookmarks?,
                              segments: [TranscriptSegments.Segment], audioSeconds: Double? = nil,
                              linesPerSpeaker: Int = 3) -> DeferredQuestionContext {
@@ -46,28 +52,45 @@ public struct DeferredQuestionContext: Equatable, Sendable {
         let notes: [String] = {
             guard let lines = scratchpad?.sanitised().lines else { return [] }
             let flagged = lines.filter(\.flagged), plain = lines.filter { !$0.flagged }
-            return (flagged + plain).map(\.text).filter { !$0.isEmpty }.prefix(maxNotes).map { $0 }
+            return (flagged + plain).compactMap { cleanText($0.text, max: maxLineChars) }.prefix(maxNotes).map { $0 }
         }()
 
         let moments: [String] = (bookmarks?.marks ?? []).sorted { $0.offsetSeconds < $1.offsetSeconds }
             .prefix(maxMoments).map { mark in
-                let label = mark.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let label = mark.label.flatMap { cleanText($0, max: maxLineChars) } ?? ""
                 return label.isEmpty ? ScratchpadNotes.timestamp(Int(max(0, mark.offsetSeconds))) : label
             }
 
         return DeferredQuestionContext(
-            contextLine: SpeakerRecallAids.contextLine(callApp: callApp, start: recordingStart,
-                                                       durationSeconds: durationSeconds, timeZone: timeZone),
+            // No evidence of the start = no time at all, only the length (a guessed time is worse than none).
+            contextLine: recordingStart.map {
+                SpeakerRecallAids.contextLine(callApp: callApp, start: $0, durationSeconds: durationSeconds, timeZone: timeZone)
+            } ?? durationSeconds.flatMap { SpeakerRecallAids.lengthLine(callApp: callApp, durationSeconds: $0) },
             eventTitle: calendar.flatMap { cleanTitle($0.title) },
             attendees: Array(attendees),
             typedNotes: notes,
             keyMoments: moments,
-            speakers: SpeakerRecallAids.distinctiveLines(segments: segments, perSpeaker: linesPerSpeaker,
-                                                         audioSeconds: audioSeconds))
+            speakers: cleaned(SpeakerRecallAids.distinctiveLines(segments: segments, perSpeaker: linesPerSpeaker,
+                                                                 audioSeconds: audioSeconds)))
     }
 
+    /// Transcript lines and speaker labels are user data shown in a window: the same cleaning as the title,
+    /// a cap per line, and a line or speaker with nothing printable left is dropped.
+    static func cleaned(_ speakers: [SpeakerRecallAids.SpeakerLines]) -> [SpeakerRecallAids.SpeakerLines] {
+        speakers.compactMap { s in
+            guard let label = cleanText(s.speaker, max: maxLabelChars) else { return nil }
+            let lines = s.lines.compactMap { l -> SpeakerRecallAids.Line? in
+                guard let t = cleanText(l.text, max: maxLineChars) else { return nil }
+                var l = l; l.text = t; return l
+            }
+            return lines.isEmpty ? nil : SpeakerRecallAids.SpeakerLines(speaker: label, lines: lines)
+        }
+    }
+
+    static func cleanTitle(_ raw: String) -> String? { cleanText(raw, max: maxTitleChars) }
+
     /// Control, format and bidi characters removed, whitespace collapsed, capped; nil when empty.
-    static func cleanTitle(_ raw: String) -> String? {
+    static func cleanText(_ raw: String, max limit: Int) -> String? {
         var out = String.UnicodeScalarView()
         for u in raw.unicodeScalars {
             if u.properties.isWhitespace { out.append(" "); continue }
@@ -78,6 +101,6 @@ public struct DeferredQuestionContext: Equatable, Sendable {
         }
         let t = String(out).split(separator: " ").joined(separator: " ")
         guard !t.isEmpty else { return nil }
-        return t.count > maxTitleChars ? String(t.prefix(maxTitleChars)) + "…" : t
+        return t.count > limit ? String(t.prefix(limit)) + "…" : t
     }
 }

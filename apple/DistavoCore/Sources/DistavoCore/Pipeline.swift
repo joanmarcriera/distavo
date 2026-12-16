@@ -23,7 +23,17 @@ public enum ProcessStatus: String, Equatable {
 /// permanent `.failed` marker, which `iterPending` would skip forever.
 public struct RetryableDependencyError: Error, Equatable, LocalizedError {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// Set by the HTTP clients (`ServerFailure`): which server was away ("WhisperX", "Ollama"). A deferral with a
+    /// server is the one `DeferralPolicy` tells the owner about when it has gone on for three attempts.
+    public let server: String?
+    /// Retries allowed for THIS recording before the error becomes a failure (a plain HTTP 500); nil = defer for
+    /// as long as it takes, the rule for every other absence.
+    public let retryLimit: Int?
+    public init(_ message: String, server: String? = nil, retryLimit: Int? = nil) {
+        self.message = message
+        self.server = server
+        self.retryLimit = retryLimit
+    }
     public var errorDescription: String? { message }
 }
 
@@ -70,6 +80,21 @@ public struct ProcessResult: Equatable {
     public var dominantLanguageCode: String?
     /// Seconds per phase of a finished file (convert, transcribe, summarise); nil on every other outcome (#4018).
     public var timings: PhaseTimings?
+    /// Set when day mode deleted this session (status `.skipped`): why. The recording, its work files and its
+    /// transcript are gone; nothing else in the result points at them.
+    public var dayModeDeleted: DayModeVoiceCheck.DeleteReason?
+    /// A day session that was judged: one line for the activity log, numbers only (`DayModeVoiceCheck.logLine`).
+    public var dayModeCheck: String?
+    /// "Summary template for <base>: Project meeting (auto, matched …)": the template the note used, for the
+    /// activity log (`StopSheetTemplate.logLine`, names only). Set only on a `.done` result, so a deferred
+    /// retry does not repeat it; nil otherwise (Vikunja #6667).
+    public var templateLine: String?
+    /// A kept day session with no words (status `.tooShort`, reason `DayModeDisposal.keptWithoutWords`): the
+    /// app says nothing about it but a log line (a day asks nothing and notifies nothing).
+    public var dayModeNoWords = false
+    /// Set on a `.deferred` result when a server has kept the recording waiting for three attempts: the one
+    /// notification text for it (`DeferralPolicy`). nil on every other result.
+    public var deferralNotice: String?
 
     public init(status: ProcessStatus, base: String, message: String,
                 notePath: URL? = nil, transcriptPath: URL? = nil,
@@ -209,12 +234,20 @@ public struct PipelineDeps {
     public var stereoChannels: (URL) async -> StereoChannels?
     /// Voice samples for `transcribe.voice_profiles` (#2944): speaker -> embedding for the given stretches of a
     /// recording. nil (the default) keeps the feature inert and DistavoCore model-free; the app wires it to
-    /// `VoiceEmbedder` (DistavoEmbedded). Only consulted when that flag is on.
+    /// `VoiceEmbedder` (DistavoEmbedded). Consulted when that flag is on, and to join the speakers of a
+    /// recording transcribed in parts (`LongRecording`, see `voiceModelReady`).
     public var voiceEmbeddings: VoiceRecognition.Embed?
+    /// Whether the model behind `voiceEmbeddings` is already on this Mac. Joining the speakers of a recording
+    /// transcribed in parts (`LongRecording`) stores nothing, so it does not need `transcribe.voice_profiles`;
+    /// but with that option off it must not start a download, so it then runs only when this says true.
+    public var voiceModelReady: () -> Bool = { true }
     /// Id of the embedding model behind `voiceEmbeddings` (samples of different models are never compared).
     public var voiceModel: String = VoiceProfileStore.builtInModel
     /// Folder of `voice-profiles.json`; tests point it at a temporary folder.
     public var voiceProfilesDir: URL = NameGlossary.defaultSupportDir
+    /// Day mode (docs/day-mode.md): whether it is allowed on this Mac. nil (the default, and every edition but
+    /// Direct) keeps the session rule inert: a recording with a `.day.json` is then an ordinary recording.
+    public var dayModeAllowed: ((Config) -> Bool)?
 
     public init(
         convertToWav: @escaping (URL, URL) async throws -> Void,
@@ -480,12 +513,18 @@ public enum Pipeline {
             var timings = PhaseTimings()   // #4018: one line per file saying where the time went
             var phaseStart = Date()
             func lap(_ name: String) { timings.add(name, seconds: Date().timeIntervalSince(phaseStart)); phaseStart = Date() }
+            var dayModeCheck: String?      // day mode: what the voice check found, for the log (numbers only)
+            var templateLine: String?      // the template this run used, for the log (#6667)
+            var isDaySession = false       // a day-mode take on a Mac where day mode is allowed
             func withTimings(_ r: ProcessResult) -> ProcessResult {
                 // Every `.done` exit comes through here: the long-recording part caches (#6759) have served.
                 if r.status == .done { LongRecording.removeCaches(workDir: workDir, base: base) }
                 lap("summarise+note")
                 print("[Distavo] " + timings.logLine)
-                var r = r; r.timings = timings; return r
+                // The template line goes with a note that was written, not with every deferred retry.
+                var r = r; r.timings = timings; r.dayModeCheck = dayModeCheck
+                r.templateLine = r.status == .done ? templateLine : nil
+                return r
             }
             deps.onPhase?(.converting)
 
@@ -545,7 +584,9 @@ public enum Pipeline {
             var result = longParts.isEmpty
                 ? try await deps.transcribe(wavPath, transcribeConfig)
                 : try await LongRecording.transcribe(wav: wavPath, parts: longParts, base: base, workDir: workDir,
-                                                     config: transcribeConfig, transcribe: deps.transcribe)
+                                                     config: transcribeConfig, transcribe: deps.transcribe,
+                                                     voices: config.transcribe.voiceProfiles || deps.voiceModelReady()
+                                                        ? deps.voiceEmbeddings : nil)
             lap("transcribe")
             var channelLabelled = false   // owner is SPEAKER_00 by construction (ChannelSpeakerLabeller)
             var stereoNeeded = false      // a stereo original that a reprocess would read again
@@ -561,6 +602,65 @@ public enum Pipeline {
                     channelLabelled = true
                 }
             }
+            // Day mode (docs/day-mode.md): a session recorded by day mode in which the owner's voice is clearly
+            // absent, or nobody spoke, is deleted here, before anything of its transcript is written. Unsure =
+            // kept, and the note says why. Never on a one-off variant run, never without the per-Mac permission.
+            var dayModeNote: String?
+            if variant == nil, let allowed = deps.dayModeAllowed, allowed(config),
+               let session = DaySession.load(workDir: workDir, base: sourceBase) {
+              isDaySession = true
+              if session.kept == true {
+                // Decided on an earlier run: a kept session is never judged again (a retry, a reprocess).
+                dayModeNote = session.keptNote
+                dayModeCheck = DayModeVoiceCheck.logKeptEarlier
+              } else {
+                let spoken = TranscriptCleaner.segments(from: result).map(\.text).joined()
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                var measure: DayModeVoiceCheck.Measure?
+                if !spoken.isEmpty {
+                    measure = await DayModeVoiceCheck.assessMeasured(
+                        result: result, audio: wavPath, noteOwner: config.noteOwner,
+                        voiceProfilesOn: config.transcribe.voiceProfiles, supportDir: deps.voiceProfilesDir,
+                        model: deps.voiceModel, embed: deps.voiceEmbeddings)
+                }
+                let verdict = measure?.verdict
+                lap("day mode")
+                // Never deleted whatever the voices say: the owner's own notes or key moments, a session
+                // transcribed in parts (a part may be missing), labels that are the stereo channels.
+                let ownerNotes = (ScratchpadNotes.load(workDir: workDir, base: sourceBase)?.hasContent ?? false)
+                    || !(RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.marks.isEmpty ?? true)
+                let protection = DayModeVoiceCheck.protection(
+                    ownerNotes: ownerNotes, transcribedInParts: !longParts.isEmpty, channelLabelled: channelLabelled)
+                // A session with a note already (it was processed before day mode judged it) is kept too.
+                let hasNote = FileManager.default.fileExists(atPath: notePath.path)
+                var action = DayModeVoiceCheck.action(for: verdict, deleteEnabled: config.dayMode.deleteWithoutMyVoice,
+                                                      protection: protection)
+                if hasNote, case .delete = action { action = .keep }
+                dayModeCheck = DayModeVoiceCheck.logLine(measure: measure, action: action, protection: protection)
+                switch action {
+                case .keep:
+                    try? session.keeping(note: nil).save(workDir: workDir, base: sourceBase)
+                case .keepFlagged(let note):
+                    dayModeNote = note
+                    try? session.keeping(note: note).save(workDir: workDir, base: sourceBase)
+                case .delete(let reason):
+                    let started = await deps.recordingStart(path)
+                    let seconds = await deps.audioDurationSeconds(wavPath)
+                    do { try DayModeDisposal.delete(source: path, base: sourceBase, workDir: workDir) } catch {
+                        // The audio is still there: say so once instead of transcribing it on every scan.
+                        state.markFailed(base, cleanMessage(error))
+                        return ProcessResult(status: .failed, base: base, message: cleanMessage(error))
+                    }
+                    LongRecording.removeCaches(workDir: workDir, base: base)
+                    DayModeLedger.record(.init(start: started ?? Date(), seconds: seconds, reason: reason), workDir: workDir)
+                    state.clearProcessing(base); state.clearDeferred(base)
+                    var deleted = ProcessResult(status: .skipped, base: base, message: DayModeDisposal.message(reason))
+                    deleted.dayModeDeleted = reason
+                    deleted.dayModeCheck = dayModeCheck
+                    return deleted
+                }
+              }
+            }
             // Voice profiles (#2944): a speaker whose voice the owner chose to remember carries that person's name
             // from here on, so the transcript, the timed transcript and the summary prompt all say who spoke
             // (the model is not left to guess a name for the label). Nothing stored = nothing computed.
@@ -569,10 +669,14 @@ public enum Pipeline {
             if config.transcribe.voiceProfiles, let embed = deps.voiceEmbeddings {
                 let named = await VoiceRecognition.relabel(
                     result: result, audio: wavPath, supportDir: deps.voiceProfilesDir, model: deps.voiceModel,
-                    team: VoiceTeams.load(workDir: workDir, excluding: base), embed: embed)
+                    team: VoiceTeams.load(workDir: workDir, excluding: base),
+                    // Parts joined by voice: one person can be under two labels, never two of one part. Not
+                    // after the channels relabelled everyone (those labels are the two sides of the call).
+                    together: channelLabelled ? nil : result[LongRecording.partSpeakersKey] as? [[String]],
+                    embed: embed)
                 result = named.result
                 voiceNames = named.names.mapValues(\.name)
-                voicesByTeam = named.names.values.filter(\.byTeam).map(\.name)
+                voicesByTeam = Array(Set(named.names.values.filter(\.byTeam).map(\.name))).sorted()
                 lap("voices")
             }
             // The owner's label after that: their own remembered voice wins over the configured label.
@@ -580,7 +684,8 @@ public enum Pipeline {
             // without one does the name on the configured owner label stand.
             // Nobody else's name ever becomes the owner: if the configured owner label was recognised as another
             // person, the owner is simply not identified in this recording.
-            let ownerByVoice = voiceNames.values.first { VoiceRecognition.isOwner($0, noteOwner: config.noteOwner) }
+            let voicePeople = Array(Set(voiceNames.values)).sorted()   // two labels can be one person (parts)
+            let ownerByVoice = voicePeople.first { VoiceRecognition.isOwner($0, noteOwner: config.noteOwner) }
             // #3950: the vocabulary cannot reach an engine without a prompt (Parakeet): snap near-miss spellings in
             // the finished text instead. The rules ride the ordinary replacement map, after the user's own.
             if transcribeConfig.fuzzyVocabulary, !fuzzyTerms.isEmpty {
@@ -603,11 +708,34 @@ public enum Pipeline {
             // D082: what the top-of-note warnings block can say (used only with `notes.warnings_on_top`).
             let noteWarnings = NoteWarnings.Signals(wordsRemoved: guarded.flagged,
                                                     unsureLanguage: NoteWarnings.unsureLanguage(transcribeResult: result,
-                                                                                                spokenLanguages: transcribeConfig.spokenLanguages))
+                                                                                                spokenLanguages: transcribeConfig.spokenLanguages),
+                                                    dayMode: dayModeNote)
             if clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 LongRecording.removeCaches(workDir: workDir, base: base)   // nothing in them worth resuming
+                if isDaySession {
+                    // A day session that was KEPT and has no words (deleting is off, the owner's notes protect
+                    // it, or it was kept on an earlier run). Nothing went wrong, so it is not "failed": it is
+                    // set aside like a too-short recording, which the menu offers to move to the Bin.
+                    state.markTooShort(base, DayModeDisposal.keptWithoutWords, fileSize: DistavoState.fileSize(path))
+                    var kept = ProcessResult(status: .tooShort, base: base, message: DayModeDisposal.keptWithoutWords)
+                    kept.dayModeCheck = dayModeCheck; kept.dayModeNoWords = true
+                    return kept
+                }
                 state.markFailed(base, "empty transcript")
                 return ProcessResult(status: .failed, base: base, message: "empty transcript")
+            }
+            // A day session with a handful of words (a cough, a door, a word to somebody passing) is set aside the
+            // same way, unless the owner typed notes or marked a moment in it: 15 words make no summary.
+            if isDaySession, variant == nil, !FileManager.default.fileExists(atPath: notePath.path),
+               !(ScratchpadNotes.load(workDir: workDir, base: sourceBase)?.hasContent ?? false),
+               RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.marks.isEmpty ?? true,
+               TranscriptCleaner.segments(from: result).reduce(0, { $0 + $1.text.spokenWordCount })
+                   < DayModeDisposal.minWordsForNote {
+                LongRecording.removeCaches(workDir: workDir, base: base)
+                state.markTooShort(base, DayModeDisposal.keptWithFewWords, fileSize: DistavoState.fileSize(path))
+                var kept = ProcessResult(status: .tooShort, base: base, message: DayModeDisposal.keptWithFewWords)
+                kept.dayModeCheck = dayModeCheck; kept.dayModeNoWords = true
+                return kept
             }
             // Which of the user's global terms were really heard (Settings shows "last used", #3584).
             VocabularyUsage.record(terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir)
@@ -623,7 +751,7 @@ public enum Pipeline {
             // `byVoice`: recognised, not confirmed by the owner. A reprocess starts from fresh labels, so with
             // voices switched on a mapping left from an earlier run goes when nobody was recognised this time.
             if !voiceNames.isEmpty {
-                try? SpeakerNames(names: voiceNames, byVoice: voiceNames.values.sorted()).encoded()
+                try? SpeakerNames(names: voiceNames, byVoice: voicePeople).encoded()
                     .write(to: SpeakerNames.url(workDir: workDir, base: base), options: .atomic)
             } else if config.transcribe.voiceProfiles, deps.voiceEmbeddings != nil {
                 try? FileManager.default.removeItem(at: SpeakerNames.url(workDir: workDir, base: base))
@@ -631,7 +759,8 @@ public enum Pipeline {
             // Timed twin of the clean transcript for exports/viewer (#2943).
             // Best-effort: a failure to write it must never fail the recording.
             var timedForNote: TranscriptSegments?   // tracked terms / duration (#2954)
-            if var timed = TranscriptSegments(whisperXResult: result) {
+            if var timed = TranscriptSegments(whisperXResult: result)?.droppingSilenceHallucinations(),
+               !timed.segments.isEmpty {   // silence phrases leave the timed twin too (#4025)
                 // Same replacement map as the clean transcript, so SRT/DOCX/PDF
                 // exports spell the term like the note does (Vikunja #2939).
                 let compiled = CompiledReplacements(transcribeConfig.replacements)
@@ -654,15 +783,23 @@ public enum Pipeline {
                 config: config, workDir: workDir, base: base, dominantCode: dominantCode)
             // Summary template (#2940): recording sidecar > recordings subfolder > Settings; "auto" (#3582)
             // picks from the participants and the start of the transcript.
-            let resolvedTemplate = SummaryTemplateCatalog.resolveWithReason(
+            let resolvedTemplate = SummaryTemplateCatalog.resolution(
                 config: config,
                 folder: SummaryTemplateCatalog.folder(of: path, in: recordingsDir),
                 sidecarID: LanguageOverride.load(
                     workDir: workDir, base: LanguageOverride.sourceBase(from: base))?.template,
-                participants: participants, transcript: clean)
+                participants: participants, transcript: clean,
+                settingsRowPicked: LanguageOverride.pickedSettingsRow(
+                    workDir: workDir, base: LanguageOverride.sourceBase(from: base)))
             // The template actually used, by name, so the log answers "why is this note shaped like that" (#6667).
-            print("[Distavo] " + StopSheetTemplate.logLine(
-                base: base, template: resolvedTemplate.template, autoNote: resolvedTemplate.note))
+            templateLine = StopSheetTemplate.logLine(
+                base: base, template: resolvedTemplate.template, autoNote: resolvedTemplate.note)
+            print("[Distavo] " + (templateLine ?? ""))
+            // The template asked for and the one applied, for the Settings hint (additive in the meta sidecar).
+            // A variant run is no recording of its own and gets no record.
+            if !base.contains("@") {
+                TranscriptMeta.storeTemplate(TemplateRecord(resolvedTemplate), workDir: workDir, base: base, at: Date())
+            }
             // A plain var, not a `let` initialised in an if/else with an await in one branch: that shape aborted the
             // test process on the macOS 26 runtime with Xcode 26.4-26.6 ("freed pointer was not the last allocation").
             var noteDate = calendarMatch?.recordingStart
@@ -680,7 +817,7 @@ public enum Pipeline {
                 userSpeaker: ownerByVoice ?? (channelLabelled ? "SPEAKER_00" : OwnerSpeakerLabel.effective(configured: config.userSpeaker, transcript: clean)),   // #3857
                 // Known people (opt-in): what the owner wrote on the pages of the people in this meeting.
                 participants: config.summarise.knownPeople
-                    ? PeoplePages.participants(participants, alsoPresent: Array(voiceNames.values), notesDir: notesDir)
+                    ? PeoplePages.participants(participants, alsoPresent: voicePeople, notesDir: notesDir)
                     : participants,
                 meetingDate: noteDate,
                 promptStyle: config.summarise.promptStyle, noteLanguage: noteLanguage,
@@ -695,8 +832,17 @@ public enum Pipeline {
                 scratchpad: ScratchpadNotes.load(workDir: workDir, base: sourceBase),   // #2949
                 calendarAttendees: calendarAttendees)   // #2946
             if let note = resolvedTemplate.note { context.summaryNotes.append(note) }   // #3582
-            if let note = VoiceRecognition.footerNote(names: Array(voiceNames.values), byTeam: voicesByTeam) { context.summaryNotes.append(note) }   // #2944
+            if let note = VoiceConsensus.footerNote(labels: (result[VoiceRecognition.severalVoicesKey] as? [String]) ?? []) {
+                context.summaryNotes.append(note)
+            }
+            if let note = VoiceRecognition.footerNote(names: voicePeople, byTeam: voicesByTeam) { context.summaryNotes.append(note) }   // #2944
             if let note = SummaryTemplateCatalog.playbackNote(for: resolvedTemplate.template) { context.summaryNotes.append(note) }
+            if let dayModeNote { context.summaryNotes.append(dayModeNote) }
+            // #4039: the input a recording ended on, only when the recorder switched away from the first one.
+            if let note = RecordingInput.load(workDir: workDir, base: sourceBase)?.footerNote() { context.summaryNotes.append(note) }
+            // Day map: a day log says which stretches of the day it holds; nothing without the sidecar.
+            if let note = DayLogRecord.load(workDir: workDir, base: sourceBase)?.footerNote() { context.summaryNotes.append(note) }
+            context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase, segments: timedForNote?.segments ?? [])
             context.pinOwnerName = config.summarise.nameCheck
             // D059: only the Ollama prompt asks for the quotes, so only its notes are checked.
             if case .ollama = target { context.verifySteps = config.summarise.verifySteps }
@@ -919,7 +1065,7 @@ public enum Pipeline {
             state.markDone(base)
             var message = "note written"
             if !voiceNames.isEmpty {
-                message += "; voices recognised: " + voiceNames.values.sorted().joined(separator: ", ")
+                message += "; voices recognised: " + voicePeople.joined(separator: ", ")
             }
             // Compaction makes the take mono; with channel speakers on, a reprocess needs the stereo original.
             if config.compactRecordingsAfterNote, variant == nil, !stereoNeeded,
@@ -939,10 +1085,17 @@ public enum Pipeline {
             // count from *before* this deferral, so the first one always backs
             // off 60 s regardless of how the caller sequences retries.
             let attempt = state.deferredAttempt(base)
+            // An absence that has used up its retries (a plain HTTP 500) is a verdict now: fail with its message.
+            if case .fail(let message) = DeferralPolicy.decide(error: retry, attemptsSoFar: attempt) {
+                state.markFailed(base, message)
+                return ProcessResult(status: .failed, base: base, message: message)
+            }
             let backoff = min(1800.0, 60.0 * pow(2.0, Double(attempt)))
             state.clearProcessing(base)
             state.markDeferred(base, retryAfter: backoff)
-            return ProcessResult(status: .deferred, base: base, message: retry.message)
+            var deferred = ProcessResult(status: .deferred, base: base, message: retry.message)
+            if case .defer(let notice) = DeferralPolicy.decide(error: retry, attemptsSoFar: attempt) { deferred.deferralNotice = notice }
+            return deferred
         } catch is CancellationError {
             // A pause or quit is not a verdict on the file: leave it pending, never `.failed`.
             state.clearProcessing(base)
@@ -1102,8 +1255,9 @@ public enum Pipeline {
     }
 
     /// `recordingStartEvidence` without an await, for the `PipelineDeps` default (see `creationDateMetadata`).
-    public static func recordingStartEvidenceSync(_ url: URL) -> Date? {
-        exactRecorderNameDate(url) ?? creationDateMetadataSync(url)
+    /// `readMedia: false` looks at the file name only (the file's bytes are never opened: an iCloud placeholder).
+    public static func recordingStartEvidenceSync(_ url: URL, readMedia: Bool = true) -> Date? {
+        exactRecorderNameDate(url) ?? (readMedia ? creationDateMetadataSync(url) : nil)
     }
 
     /// The router's detections from the transcribe result, formatted for the

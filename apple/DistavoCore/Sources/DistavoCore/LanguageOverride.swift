@@ -32,13 +32,17 @@ public struct LanguageOverride: Codable, Equatable {
     /// in this sidecar because it is the recorder's other per-recording note
     /// choice; a sidecar without the key decodes to nil (no override).
     public var template: String?
+    /// The owner chose "Default from Settings" on the stop sheet (additive, written only then; Vikunja #6667):
+    /// the Settings template is a deliberate choice for this recording, not an unpicked one. Never makes a
+    /// sidecar "usable" on its own (`load` still returns nil for a file that holds only this).
+    public var settingsRow: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case code, noteLanguage = "note_language", template = "summary_template"
+        case code, noteLanguage = "note_language", template = "summary_template", settingsRow = "summary_template_settings_row"
     }
 
-    public init(code: String = "", noteLanguage: String? = nil, template: String? = nil) {
-        self.code = code; self.noteLanguage = noteLanguage; self.template = template
+    public init(code: String = "", noteLanguage: String? = nil, template: String? = nil, settingsRow: Bool? = nil) {
+        self.code = code; self.noteLanguage = noteLanguage; self.template = template; self.settingsRow = settingsRow
     }
 
     public init(from decoder: Decoder) throws {
@@ -46,6 +50,14 @@ public struct LanguageOverride: Codable, Equatable {
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         noteLanguage = try c.decodeIfPresent(String.self, forKey: .noteLanguage)
         template = try c.decodeIfPresent(String.self, forKey: .template)
+        settingsRow = try? c.decodeIfPresent(Bool.self, forKey: .settingsRow)
+    }
+
+    /// Whether the owner picked "Default from Settings" for this recording (see `settingsRow`).
+    public static func pickedSettingsRow(workDir: URL, base: String) -> Bool {
+        guard let data = try? Data(contentsOf: url(workDir: workDir, base: base)),
+              let decoded = try? JSONDecoder().decode(LanguageOverride.self, from: data) else { return false }
+        return decoded.settingsRow == true
     }
 
     public static func url(workDir: URL, base: String) -> URL {

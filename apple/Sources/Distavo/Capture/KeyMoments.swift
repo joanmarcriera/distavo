@@ -87,13 +87,19 @@ final class KeyMomentsModel: ObservableObject {
         // A failed write is only logged: losing a marker must never disturb the recording.
         do { try marks.save(workDir: workDir, base: base) }
         catch { print("[Distavo] could not save the key moments: \(error.localizedDescription)") }
+        cue()
+        return true
+    }
+
+    /// The silent cue (the menu-bar icon flips for ~1.2 s). Also used by "Mark New Meeting", which has the same
+    /// need: a global shortcut must show it was heard without a sound that would be recorded.
+    func cue() {
         flashTask?.cancel()
         flash = true
         flashTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             if !Task.isCancelled { self?.flash = false }
         }
-        return true
     }
 }
 

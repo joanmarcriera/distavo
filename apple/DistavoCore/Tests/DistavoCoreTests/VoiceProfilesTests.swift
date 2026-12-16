@@ -107,21 +107,20 @@ final class VoiceProfilesTests: XCTestCase {
     // MARK: Sampler
 
     private func seg(_ speaker: String?, _ start: Double, _ end: Double) -> TranscriptSegments.Segment {
-        .init(start: start, end: end, text: "words", speaker: speaker)
+        .init(start: start, end: end, text: "words" + TestTemp.talk, speaker: speaker)
     }
 
-    func testSamplerTakesLongTurnsAwayFromTheEdges() {
+    func testSamplerTakesShortStretchesAwayFromTheEdges() {
         let r = VoiceSampler.ranges(for: [
             seg("SPEAKER_00", 0, 12), seg("SPEAKER_01", 12, 13), seg("SPEAKER_00", 13, 40),
             seg("SPEAKER_01", 40, 44), seg(nil, 44, 60), seg("SPEAKER_00", 60, 61),
         ])
         XCTAssertNil(r["SPEAKER_01"], "under eight seconds of usable speech: no sample")
         let ranges = r["SPEAKER_00"]!
-        XCTAssertEqual(ranges.count, 2)
         XCTAssertEqual(ranges[0].lowerBound, 0.3, accuracy: 1e-9)
-        XCTAssertEqual(ranges[1].lowerBound, 13.3, accuracy: 1e-9)
-        let total = ranges.reduce(0.0) { $0 + $1.upperBound - $1.lowerBound }
-        XCTAssertEqual(total, VoiceSampler.maxSeconds, accuracy: 1e-9)
+        XCTAssertTrue(ranges.contains { abs($0.lowerBound - 13.3) < 1e-9 })
+        XCTAssertEqual(ranges.last!.upperBound, 39.7, accuracy: 1e-9)
+        XCTAssertTrue(ranges.allSatisfy { $0.upperBound - $0.lowerBound <= VoiceSampler.stretchSeconds + 1e-9 })
         XCTAssertNil(VoiceSampler.ranges(for: [seg("SPEAKER_00", 0, 20)], only: ["Someone else"])["SPEAKER_00"])
     }
 
@@ -147,9 +146,9 @@ final class VoiceProfilesTests: XCTestCase {
     /// An engine result with two speakers, long enough turns to sample.
     private var engineResult: [String: Any] {
         ["segments": [
-            ["speaker": "SPEAKER_00", "start": 0.0, "end": 20.0, "text": "Hello there, thanks for joining.",
+            ["speaker": "SPEAKER_00", "start": 0.0, "end": 20.0, "text": "Hello there, thanks for joining." + TestTemp.talk,
              "words": [["word": "Hello", "start": 0.0, "end": 0.4, "speaker": "SPEAKER_00"]]],
-            ["speaker": "SPEAKER_01", "start": 20.0, "end": 45.0, "text": "The pipes are late.",
+            ["speaker": "SPEAKER_01", "start": 20.0, "end": 45.0, "text": "The pipes are late." + TestTemp.talk,
              "words": [["word": "The", "start": 20.0, "end": 20.2, "speaker": "SPEAKER_01"]]],
         ], "language": "en"]
     }
@@ -175,7 +174,7 @@ final class VoiceProfilesTests: XCTestCase {
         XCTAssertEqual(segments.map { $0["speaker"] as? String }, ["SPEAKER_00", "Petra Novak"])
         XCTAssertEqual((segments[1]["words"] as! [[String: Any]])[0]["speaker"] as? String, "Petra Novak")
         XCTAssertEqual(out.result["language"] as? String, "en")
-        XCTAssertEqual(segments[1]["text"] as? String, "The pipes are late.")
+        XCTAssertEqual(segments[1]["text"] as? String, "The pipes are late." + TestTemp.talk)
     }
 
     func testNothingStoredMeansTheEngineIsNotAsked() async throws {

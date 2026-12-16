@@ -38,7 +38,7 @@ protocol CalendarEventProviding {
 
 final class EventKitCalendarProvider: CalendarEventProviding, @unchecked Sendable {
     static let shared = EventKitCalendarProvider()
-    private let store = EKEventStore()
+    let store = EKEventStore()   // internal: `ScheduleEventProvider` reads today's events with the same trust mapping
 
     var access: CalendarAccess {
         switch EKEventStore.authorizationStatus(for: .event) {
@@ -63,6 +63,35 @@ final class EventKitCalendarProvider: CalendarEventProviding, @unchecked Sendabl
             .sorted { ($0.source, $0.title) < ($1.source, $1.title) }
     }
 
+    /// What kind of calendar the event lives in, for `CalendarTrust` (shared with `ScheduleEventProvider`).
+    static func calendarKind(of event: EKEvent) -> CalendarKind {
+        switch event.calendar?.type {
+        case .local?, .calDAV?, .exchange?:
+            // Public API only: allowsContentModifications / isSubscribed / isImmutable and
+            // EKSource.isDelegate. There is no public "shared" flag (checked in the SDK headers).
+            let cal = event.calendar!
+            if cal.source?.isDelegate ?? true { return .delegate }
+            if cal.isSubscribed || cal.isImmutable || !cal.allowsContentModifications { return .subscribed }
+            return .owned
+        case .subscription?: return .subscribed
+        case .birthday?: return .birthday
+        case nil: return .unknown
+        @unknown default: return .unknown        // fail closed
+        }
+    }
+
+    /// The current user's own answer to the invitation (shared with `ScheduleEventProvider`).
+    static func selfStatus(of me: EKParticipant?) -> CalendarSelfStatus {
+        switch me?.participantStatus {
+        case .accepted?: return .accepted
+        case .tentative?: return .tentative
+        case .pending?: return .pending
+        case .declined?: return .declined
+        case nil: return .unknown
+        default: return .unknown                 // delegated, completed, in-process, future values
+        }
+    }
+
     func candidates(from start: Date, to end: Date) -> [CalendarCandidate] {
         guard access == .granted, end > start else { return [] }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
@@ -75,29 +104,8 @@ final class EventKitCalendarProvider: CalendarEventProviding, @unchecked Sendabl
             //  - event.organizer?.isCurrentUser and the current user's own
             //    EKParticipant.participantStatus (accepted/tentative/pending/declined).
             let me = event.attendees?.first(where: { $0.isCurrentUser })
-            let kind: CalendarKind
-            switch event.calendar?.type {
-            case .local?, .calDAV?, .exchange?:
-                // Public API only: allowsContentModifications / isSubscribed / isImmutable and
-                // EKSource.isDelegate. There is no public "shared" flag (checked in the SDK headers).
-                let cal = event.calendar!
-                if cal.source?.isDelegate ?? true { kind = .delegate }
-                else if cal.isSubscribed || cal.isImmutable || !cal.allowsContentModifications { kind = .subscribed }
-                else { kind = .owned }
-            case .subscription?: kind = .subscribed
-            case .birthday?: kind = .birthday
-            case nil: kind = .unknown
-            @unknown default: kind = .unknown        // fail closed
-            }
-            let selfStatus: CalendarSelfStatus
-            switch me?.participantStatus {
-            case .accepted?: selfStatus = .accepted
-            case .tentative?: selfStatus = .tentative
-            case .pending?: selfStatus = .pending
-            case .declined?: selfStatus = .declined
-            case nil: selfStatus = .unknown
-            default: selfStatus = .unknown           // delegated, completed, in-process, future values
-            }
+            let kind = Self.calendarKind(of: event)
+            let selfStatus = Self.selfStatus(of: me)
             guard event.status != .canceled,
                   CalendarTrust.isTrusted(selfStatus: selfStatus, isOrganiser: event.organizer?.isCurrentUser ?? false,
                                           hasAttendees: !(event.attendees ?? []).isEmpty, calendarKind: kind)

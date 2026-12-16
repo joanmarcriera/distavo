@@ -70,7 +70,10 @@ public enum DayLog {
 
         var out = "---\ntype: day-log\ndate: \(NoteFrontmatter.dateString(day, timeZone: timeZone))\n---\n"
         out += "# Day log: \(RelativeDates.full(day, cal))\n"
-        guard !entries.isEmpty else { return out + "\n\(noNotes)\n" }
+        // Day mode: sessions deleted that day (times and a reason only). No such session = no section.
+        let deleted = DayModeLedger.load(workDir: workDir).dayLogLines(day: day, timeZone: timeZone)
+        let dayMode = deleted.isEmpty ? "" : "\n## Day mode\n" + deleted.joined(separator: "\n") + "\n"
+        guard !entries.isEmpty else { return out + "\n\(noNotes)\n" + dayMode }
 
         var timeline: [String] = [], actions: [String] = [], speakers: [String] = [], warnings: [String] = []
         for e in entries {
@@ -91,7 +94,7 @@ public enum DayLog {
             "\n## \(title)\n" + (lines.isEmpty ? "None.\n" : lines.joined(separator: "\n") + "\n")
         }
         return out + section("Timeline", timeline) + section("Open action items", actions)
-            + section("Speakers still unnamed", speakers) + section("Warnings", warnings)
+            + section("Speakers still unnamed", speakers) + section("Warnings", warnings) + dayMode
     }
 
     /// Every link target "(...)" after "](" in `text`, for tests and callers that check them.

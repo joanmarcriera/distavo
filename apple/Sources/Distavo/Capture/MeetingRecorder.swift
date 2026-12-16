@@ -30,7 +30,7 @@ final class MeetingRecorder {
     private var ioProcID: AudioDeviceIOProcID?
     private var file: AVAudioFile?
     /// On-disk sample format (`recording.storage_format`, #6670); set by the controller before `start`.
-    var storageFormat: RecordingStorageFormat = .full
+    var storageFormat: RecordingStorageFormat = .int16
     private var partURL: URL?
     private var outputBuffer: AVAudioPCMBuffer?
     private var micChannelCount = 1
@@ -53,6 +53,15 @@ final class MeetingRecorder {
     private var micSumSq: Double = 0
     private var tapSumSq: Double = 0
     private var levelFrames = 0
+
+    /// Failed audio writes (#7048), counted on `queue`; read through `drainWriteHealth()`.
+    private var writeMonitor = RecordingWriteMonitor()
+
+    /// Live assist's ring (`LiveAssistController`); touched only on `queue`, set through `setLiveSink`.
+    private var liveSink: LiveAudioRing?
+    /// The capture rate of the stereo buffers (the tap's, often 48 kHz); nil until started.
+    var captureSampleRate: Double? { outputFormat?.sampleRate }
+    func setLiveSink(_ ring: LiveAudioRing?) { queue.sync { liveSink = ring } }
 
     private(set) var isRecording = false
     /// Recording AND audio is reaching the file. False after a failed `switchInput` whose
@@ -119,7 +128,7 @@ final class MeetingRecorder {
             fileURL = url
             micPeak = 0
             tapPeak = 0
-            queue.sync { micSumSq = 0; tapSumSq = 0; levelFrames = 0 }
+            queue.sync { micSumSq = 0; tapSumSq = 0; levelFrames = 0; writeMonitor = RecordingWriteMonitor() }
             self.outputFormat = format
             try installIOProc()
 
@@ -259,7 +268,7 @@ final class MeetingRecorder {
         if deferFinalize {
             deferred = (part, url)
         } else {
-            queue.async { Self.finalize(part: part, to: url) }
+            finalizeAsync(part: part, to: url)
         }
         return Outcome(url: url,
                        microphoneHeard: micPeak > 0.001,
@@ -277,14 +286,14 @@ final class MeetingRecorder {
         deferred = nil
         let target = url ?? pending.url
         let part = target == pending.url ? pending.part : target.appendingPathExtension("part")
-        queue.async { Self.finalize(part: part, to: target) }
+        finalizeAsync(part: part, to: target)
 
     }
 
     /// Balance and publish the second half of a take that was split at Stop (`TwoMeetingsSplit`), exactly as
     /// `finalizeDeferred` does for the first: `part` is a `.wav.part` beside its final name `url`.
     func finalizeHalf(part: URL, to url: URL) {
-        queue.async { Self.finalize(part: part, to: url) }
+        finalizeAsync(part: part, to: url)
     }
 
     /// Stop and throw the take away (Vikunja #2068): the `.part` file is
@@ -320,18 +329,36 @@ final class MeetingRecorder {
         }
     }
 
+    /// Runs `finalize` on the queue; when the take could not be published (the volume vanished between the
+    /// last write and the move) `onFinalizeFailed` is told, with the `.part` path where the audio still is.
+    private func finalizeAsync(part: URL, to url: URL) {
+        queue.async { [weak self] in
+            if !Self.finalize(part: part, to: url) { self?.onFinalizeFailed?(part) }
+        }
+    }
+
+    /// Called on the recorder queue when finalising could not leave the recording at its final name (#7048).
+    var onFinalizeFailed: ((URL) -> Void)?
+
     /// Balance mic vs system-audio loudness and move `part` to its final
     /// name. If balancing fails, deliver the raw recording — never lose a
-    /// meeting to post-processing.
-    private static func finalize(part: URL, to url: URL) {
+    /// meeting to post-processing. Returns whether the recording now exists under `url`.
+    @discardableResult
+    private static func finalize(part: URL, to url: URL) -> Bool {
         do {
             try StereoBalancer.balance(from: part, to: url)
             // A long silent tail (after an auto-stop) is cut so Whisper has nothing to invent over (#2677).
             // Best effort: on any failure the balanced recording stays exactly as it is.
             _ = try? TrailingSilence.trim(url)
+            return true
         } catch {
             try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.moveItem(at: part, to: url)
+            do {
+                try FileManager.default.moveItem(at: part, to: url)
+                return true
+            } catch {
+                return false   // the audio is still in `part` (recovered at the next launch)
+            }
         }
     }
 
@@ -449,6 +476,27 @@ final class MeetingRecorder {
         tapSumSq += Double(sumSq)
         levelFrames += frames
 
-        try? file.write(from: out)
+        // Live assist (docs/live-assist.md): a copy for the live side only; it drops rather than wait.
+        liveSink?.write(left: outData[0], right: outData[1], frames: frames)
+        // A failed write (a full disk, an unplugged volume) used to vanish in `try?` (#7048). It is only
+        // counted here, with integer arithmetic on this queue: no log, no notification, nothing slow. The
+        // controller reads the verdict once a second (`drainWriteHealth`).
+        let seconds = Double(frames) / (format.sampleRate > 0 ? format.sampleRate : 48_000)
+        do {
+            try file.write(from: out)
+            writeMonitor.record(success: true, seconds: seconds)
+        } catch {
+            writeMonitor.record(success: false, seconds: seconds)
+        }
+    }
+
+    /// Once a second, from the controller: the one log line owed for failed writes (nil when none or already
+    /// given), whether the failures have gone on long enough to stop the take (`RecordingWriteMonitor`), and
+    /// the totals for the stop line. Same `queue.sync` pattern as `drainLevels`.
+    func drainWriteHealth() -> (logLine: String?, stopDue: Bool, summary: String) {
+        queue.sync {
+            let line = writeMonitor.takeLogLine()
+            return (line, writeMonitor.stopDue, writeMonitor.summary)
+        }
     }
 }

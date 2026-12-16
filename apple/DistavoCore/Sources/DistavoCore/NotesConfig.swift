@@ -3,7 +3,7 @@ import Foundation
 // Obsidian-friendly output settings (Vikunja #2954): the `notes` section of the config.
 //
 // Every key decodes to OFF / empty for a config that predates it, and
-// `Config.recommendedForThisMac()` leaves them off (the exceptions are `link_duplicate_calls` and
+// `Config.recommendedForThisMac()` leaves them off (`conversation_stats`, `questions_asked` and `points_to_cover` stay off there too; the exceptions are `link_duplicate_calls` and
 // `warnings_on_top`, on for fresh installs only), so with the defaults a note is byte-identical to what earlier versions wrote and the
 // prompt is untouched.
 // Decoding is lenient (a wrong-typed value falls back to the default rather than
@@ -35,6 +35,20 @@ public struct NotesConfig: Codable, Equatable, Sendable {
     /// Refresh the people pages (`PeoplePages.update`) after every note, not only from the menu. Off by default
     /// and for any config predating the key: the people folder is the owner's and nothing writes there unasked.
     public var refreshPeoplePages: Bool
+    /// Add a `## Conversation statistics` table (talk time, turns, questions, pace, fillers per speaker; `ConversationStats`).
+    /// Off for any config predating the key and for fresh installs.
+    public var conversationStats: Bool
+    /// Add a `## Questions asked` list (who asked what, answered or not; `QuestionsAsked`).
+    /// Off for any config predating the key and for fresh installs.
+    public var questionsAsked: Bool
+    /// Add a `## Points to cover` section: the "[ ]" lines of the owner's Quick Notes, each marked heard (first
+    /// moment and speaker) or not heard, matched by keyword (`PointsToCover`). Plain lines, never checkboxes.
+    /// Off for any config predating the key and for fresh installs.
+    public var pointsToCover: Bool
+    /// Offer the participants form (a notification that opens it) for a file that did not come from the built-in
+    /// recorder (`DroppedFileSheet`, #4012). Never holds the file back; an answer that arrives later is applied
+    /// like a late answer to the recorder's question. Off for any config predating the key and for fresh installs.
+    public var askParticipantsForDroppedFiles: Bool
 
     enum CodingKeys: String, CodingKey {
         case frontmatter
@@ -44,11 +58,20 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         case linkDuplicateCalls = "link_duplicate_calls"
         case warningsOnTop = "warnings_on_top"
         case refreshPeoplePages = "refresh_people_pages"
+        case conversationStats = "conversation_stats", questionsAsked = "questions_asked"
+        case pointsToCover = "points_to_cover"
+        case askParticipantsForDroppedFiles = "ask_participants_for_dropped_files"
     }
 
     public init(frontmatter: Bool = false, autoTitle: Bool = false, autoTags: Bool = false,
                 trackedTerms: [String] = [], vaultDir: String = "", vaultSubfolder: String = "",
-                linkDuplicateCalls: Bool = false, warningsOnTop: Bool = false, refreshPeoplePages: Bool = false) {
+                linkDuplicateCalls: Bool = false, warningsOnTop: Bool = false, refreshPeoplePages: Bool = false,
+                conversationStats: Bool = false, questionsAsked: Bool = false,
+                askParticipantsForDroppedFiles: Bool = false, pointsToCover: Bool = false) {
+        self.pointsToCover = pointsToCover
+        self.askParticipantsForDroppedFiles = askParticipantsForDroppedFiles
+        self.conversationStats = conversationStats
+        self.questionsAsked = questionsAsked
         self.refreshPeoplePages = refreshPeoplePages
         self.linkDuplicateCalls = linkDuplicateCalls
         self.warningsOnTop = warningsOnTop
@@ -75,6 +98,10 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         linkDuplicateCalls = flag(.linkDuplicateCalls, d.linkDuplicateCalls)
         warningsOnTop = flag(.warningsOnTop, d.warningsOnTop)
         refreshPeoplePages = flag(.refreshPeoplePages, d.refreshPeoplePages)
+        conversationStats = flag(.conversationStats, d.conversationStats)
+        questionsAsked = flag(.questionsAsked, d.questionsAsked)
+        pointsToCover = flag(.pointsToCover, d.pointsToCover)
+        askParticipantsForDroppedFiles = flag(.askParticipantsForDroppedFiles, d.askParticipantsForDroppedFiles)
     }
 
     /// The tracked terms, trimmed, de-duplicated, comma-split (same rules as the vocabulary).

@@ -1,0 +1,202 @@
+import SwiftUI
+import AppKit
+import DistavoCore
+
+/// The Live Assist panel (docs/live-assist.md): a floating, resizable, non-activating panel like Quick Notes,
+/// opened when live assist starts and from the menu ("Live Assist…"), closed when the recording stops.
+///
+/// SCREEN SHARING: this panel is an ordinary window for screen sharing and screen recording. It deliberately does
+/// NOT set `sharingType = .none` (nor hide itself from capture any other way): live assist must never be a hidden
+/// aid during a call. This is a product decision, not an oversight; Quick Notes differs on purpose (the owner's
+/// typed notes are private).
+///
+/// TEXT: everything from the transcriber, the model or a cue-card file is rendered with `Text(verbatim:)`: never
+/// Markdown, never `AttributedString(markdown:)`, no link detection.
+@MainActor
+final class LiveAssistPanelController {
+    private var panel: NSPanel?
+
+    func show(model: LiveAssistModel) {
+        if let panel { panel.orderFront(nil); return }
+        let panel = LiveAssistNSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.title = "Live Assist"
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        panel.contentViewController = NSHostingController(rootView: LiveAssistView(model: model))
+        // The hosting controller shrinks the window to the view's minimum size, which cut the status line and the
+        // Ask field off (seen on the first launch check, 4 Dec 2026): give it its size back.
+        panel.contentMinSize = NSSize(width: 340, height: 460)
+        panel.setContentSize(NSSize(width: 420, height: 560))
+        panel.setFrameAutosaveName("LiveAssistPanel")
+        if !panel.setFrameUsingName("LiveAssistPanel") { panel.center() }
+        panel.orderFront(nil)
+        self.panel = panel
+    }
+
+    func close() {
+        panel?.close()
+        panel = nil
+    }
+}
+
+/// Non-activating, but it can take typing (the Ask field) without pulling focus from the call window.
+private final class LiveAssistNSPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+private struct LiveAssistView: View {
+    @ObservedObject var model: LiveAssistModel
+    @State private var followTail = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = model.notice {
+                Text(verbatim: notice).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let status = model.status {
+                Text(verbatim: status).font(.caption).foregroundStyle(.secondary)
+            }
+            if model.canPause && model.isLive {
+                Toggle("Pause live text", isOn: $model.paused)
+                    .help("For a meeting that is not in English: live text is English only for now. The recording goes on.")
+            }
+            if model.openQuestionOn, let asked = model.openQuestion { openQuestion(asked) }
+            if model.talkBalanceOn, let balance = model.talkBalance { talkBalance(balance) }
+            if model.cueCardsOn { cards }
+            transcript
+            if model.catchUpOn { catchUp }
+            if model.askOn { ask }
+            if let note = model.requestNote {
+                Text(verbatim: note).font(.caption).foregroundStyle(.secondary)
+            }
+            if (model.catchUpOn || model.askOn), let why = model.modelReason {
+                Text(verbatim: why).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(minWidth: 340, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The other side's last question, until it is answered, replaced or two minutes old. Plain text only; there is
+    /// no "answer" button: the panel never writes anything for the owner.
+    private func openQuestion(_ label: String) -> some View {
+        Text(verbatim: label)
+            .font(.callout.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.14)))
+    }
+
+    /// One quiet line. Past the monologue limit only its colour changes: no sound, notification or popup.
+    private func talkBalance(_ line: String) -> some View {
+        Text(verbatim: line)
+            .font(.caption)
+            .foregroundStyle(model.talkBalanceOver ? Color.orange : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Cue cards").font(.headline)
+                Spacer()
+                Button("Open Cue Cards Folder") { model.onOpenCardsFolder?() }
+            }
+            if let note = model.cardsNote {
+                Text(verbatim: note).font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(model.cards, id: \.id) { card in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(verbatim: card.title).font(.body.bold())
+                        Spacer()
+                        Button { model.onDismissCard?(card.id) } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss this card")
+                    }
+                    Text(verbatim: card.body).font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: "Heard \u{201C}\(card.trigger)\u{201D} at \(LiveTime.label(card.at))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12)))
+            }
+        }
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(model.lines) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(verbatim: line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(verbatim: line.who).font(.caption.bold())
+                                .foregroundStyle(line.who == "me" ? Color.accentColor : Color.primary)
+                            Text(verbatim: line.text)
+                                .foregroundStyle(line.tentative ? Color.secondary : Color.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    // Follow the newest line only while this bottom row is on screen: a scroll up stops it.
+                    Color.clear.frame(height: 1).id("bottom")
+                        .onAppear { followTail = true }
+                        .onDisappear { followTail = false }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 120)
+            .onChange(of: model.lines) { _, _ in
+                if followTail { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+        }
+    }
+
+    private var catchUp: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Catch me up") { model.catchUp() }
+                    .disabled(!model.canRequest || model.catchUpBusy)
+                    .help("Three short lines about the last \(model.catchUpMinutes) minutes, from the local model")
+                if model.catchUpBusy { ProgressView().controlSize(.small) }
+            }
+            ForEach(Array(model.catchUpLines.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: "\u{2022} " + line).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let message = model.catchUpMessage {
+                Text(verbatim: message).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var ask: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("Ask about this call…", text: $model.question)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.ask() }
+                    .disabled(!model.canRequest)
+                Button("Ask") { model.ask() }
+                    .disabled(!model.canRequest || model.askBusy
+                              || model.question.trimmingCharacters(in: .whitespaces).isEmpty)
+                if model.askBusy { ProgressView().controlSize(.small) }
+            }
+            if let answer = model.answer {
+                Text(verbatim: answer).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}

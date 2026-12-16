@@ -24,11 +24,14 @@ public enum NoteWarnings {
         public var nameGroups: [[String]]
         /// Language name and percentage when the detector's best guess was below the router floor, e.g. "English 43%".
         public var unsureLanguage: String?
+        /// Day mode kept this session without knowing that the owner was in it (`DayModeVoiceCheck.keptNote`).
+        public var dayMode: String?
 
         public init(truncated: Bool = false, wordsRemoved: Int = 0, nameGroups: [[String]] = [],
-                    unsureLanguage: String? = nil) {
+                    unsureLanguage: String? = nil, dayMode: String? = nil) {
             self.truncated = truncated; self.wordsRemoved = wordsRemoved
             self.nameGroups = nameGroups; self.unsureLanguage = unsureLanguage
+            self.dayMode = dayMode
         }
     }
 
@@ -51,6 +54,7 @@ public enum NoteWarnings {
         if let lang = s.unsureLanguage {
             out.append("\(languagePrefix)\(lang)): the transcript may be in the wrong language.")
         }
+        if let dayMode = s.dayMode { out.append(dayMode) }
         return out
     }
 

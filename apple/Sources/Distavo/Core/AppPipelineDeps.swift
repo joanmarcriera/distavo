@@ -14,10 +14,19 @@ extension PipelineDeps {
         // Calendar-aware titling (#2946): inert unless `calendar.enabled`; returns [] without access
         // (never prompts from the background pipeline).
         deps.calendarLookup = { start, end in EventKitCalendarProvider.shared.candidates(from: start, to: end) }
-        // Voice profiles (#2944): only consulted when `transcribe.voice_profiles` is on and a voice is stored.
+        // Voice profiles (#2944): consulted when `transcribe.voice_profiles` is on and a voice is stored, and to
+        // give the speakers of a recording transcribed in parts one set of labels (nothing stored).
         // Not in the App Store edition until its privacy answers declare the voiceprint.
         #if !EDITION_APPSTORE
         deps.voiceEmbeddings = { audio, ranges in await VoiceEmbedder.embeddings(audio: audio, ranges: ranges) }
+        // Joining the speakers of a recording transcribed in parts never downloads the voice model by itself.
+        deps.voiceModelReady = { VoiceEmbedder.isDownloaded }
+        #endif
+
+        // Day mode (docs/day-mode.md): Direct edition only, and only on a Mac its owner allowed it on. Without
+        // this the pipeline treats a day session as an ordinary recording and deletes nothing.
+        #if EDITION_DIRECT
+        deps.dayModeAllowed = { DayModeConsent.isAllowed($0.dayMode, hardwareID: MachineIdentity.hardwareID) }
         #endif
 
         let serverTranscribe = deps.transcribe

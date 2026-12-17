@@ -44,6 +44,8 @@ struct NotesPane: View {
 
         ObsidianSection(model: model)
 
+        ConversationSection(model: model)
+
         Section("People") {
             TextField("Note owner", text: $model.draft.noteOwner)
             TextField("Your speaker label", text: $model.draft.userSpeaker)

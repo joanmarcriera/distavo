@@ -21,7 +21,7 @@ extension Pipeline {
     }
 
     /// The text to write for a validated summary: the body (title/tags lines already
-    /// extracted) + footer, with frontmatter and tracked terms when configured. With the
+    /// extracted) + footer, with frontmatter, tracked terms and the conversation sections when configured. With the
     /// default `NotesConfig` this is exactly `body + footer`.
     static func composeNote(
         body: String, footer: String, meta: NoteMeta.Extracted?, config: Config,
@@ -66,7 +66,11 @@ extension Pipeline {
                 sourceName: sourceName, durationSeconds: NoteAssembly.durationSeconds(of: timed),
                 templateID: context.template?.id, languageCode: dominantCode ?? spoken,
                 existingNote: existingNote,
-                calendarAttendees: config.calendar.attendeesAsParticipants ? (calendar?.attendees ?? []) : []),
+                calendarAttendees: config.calendar.attendeesAsParticipants ? (calendar?.attendees ?? []) : [],
+                // Conversation sections (`notes.questions_asked`, `notes.conversation_stats`): timed segments only.
+                segments: timed, noteOwner: config.noteOwner, ownerSpeaker: context.userSpeaker,
+                // `notes.points_to_cover`: the owner's Quick Notes, already loaded for the prompt by processOne and Regenerate.
+                scratchpad: notes.pointsToCover ? context.scratchpad : nil),
             notes: notes)
     }
 }

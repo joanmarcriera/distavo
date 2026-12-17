@@ -45,6 +45,14 @@ final class SettingsPanesTests: XCTestCase {
         XCTAssertTrue(SettingsPane.filter(all, query: "zzzz").isEmpty)
     }
 
+    /// The Scheduled recording section is found by its own words (it lives in the Recording pane).
+    func testScheduledRecordingIsSearchable() {
+        let all = SettingsPane.visible(hasUpdates: true)
+        for q in ["digest", "scheduled recording", "overrun", "auto-record", "today's meetings"] {
+            XCTAssertTrue(SettingsPane.filter(all, query: q).contains(.recording), q)
+        }
+    }
+
     func testSearchNeverResurrectsHiddenPane() {
         let noUpdates = SettingsPane.visible(hasUpdates: false)
         XCTAssertTrue(SettingsPane.filter(noUpdates, query: "sparkle").isEmpty)

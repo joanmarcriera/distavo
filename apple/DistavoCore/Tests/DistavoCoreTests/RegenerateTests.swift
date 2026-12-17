@@ -309,6 +309,159 @@ final class RegenerateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "demo").path))
     }
 
+    // MARK: The template actually used is recorded per recording (Vikunja #6667)
+
+    func testProcessOneRecordsTheTemplateRequestedAndResolved() async throws {
+        var (cfg, input, work) = try processOneEnv()
+        cfg.summarise.template = "interview"
+        let calls = Calls()
+        let r = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(calls, code: "ca"),
+                                          stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r.status, .done, r.message)
+        let rec = try XCTUnwrap(TemplateRecord.load(workDir: work, base: "demo"))
+        XCTAssertEqual(rec, TemplateRecord(requested: "interview", resolved: "interview", source: "settings"))
+        XCTAssertEqual(TranscriptMeta.load(workDir: work, base: "demo")?.dominantLanguage, "ca", "the language is kept beside it")
+        XCTAssertEqual(r.templateLine, "Summary template for demo: Interview")
+    }
+
+    func testProcessOneKeepsBothTheRequestAndTheAutoPick() async throws {
+        var (cfg, input, work) = try processOneEnv()
+        cfg.summarise.template = "interview"
+        cfg.summarise.untouchedSheetAuto = true
+        try SpeakerHints(participants: "Anna (Acme), Bernat; onboarding project kickoff").save(workDir: work, base: "demo")
+        let r = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: nil),
+                                          stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r.status, .done, r.message)
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "demo"),
+                       TemplateRecord(requested: "auto", resolved: "project_meeting", source: "settings"))
+        XCTAssertTrue(try XCTUnwrap(r.templateLine).hasPrefix("Summary template for demo: Project meeting (auto, matched"), r.templateLine ?? "")
+        // No language detection and no owner label: the file holds the template alone, and `load` still says nil.
+        XCTAssertNil(TranscriptMeta.load(workDir: work, base: "demo"))
+    }
+
+    func testNoTemplateMeansNoRecordAndNoLogLine() async throws {
+        let (cfg, input, work) = try processOneEnv()
+        let r = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: nil),
+                                          stableChecks: 1, stableDelay: 0)
+        XCTAssertNil(TemplateRecord.load(workDir: work, base: "demo"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "demo").path))
+        XCTAssertEqual(r.templateLine, "Summary template for demo: standard notes", "the log still says what was used")
+    }
+
+    func testRegenerateRecordsTheTemplateAndKeepsTheLanguage() async throws {
+        let (cfg, input, work) = try processOneEnv()
+        _ = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: "ca"),
+                                      stableChecks: 1, stableDelay: 0)
+        let result = await Pipeline.regenerate(base: "demo", options: .init(templateID: "standup"), config: cfg, deps: deps(Calls()))
+        XCTAssertEqual(result.status, .done, result.message)
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "demo"),
+                       TemplateRecord(requested: "standup", resolved: "standup", source: "recording"))
+        XCTAssertEqual(TranscriptMeta.load(workDir: work, base: "demo")?.dominantLanguage, "ca",
+                       "writing the record must not wipe what the next regenerate needs")
+        XCTAssertEqual(result.templateLine, "Summary template for demo: Stand-up")
+        // A regenerate that rejects its summary changes nothing and says nothing.
+        let again = await Pipeline.regenerate(base: "demo", options: .init(templateID: "interview"), config: cfg,
+                                              deps: deps(Calls(), summarise: { _ in "x" }))
+        XCTAssertNotEqual(again.status, .done)
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "demo")?.resolved, "standup")
+        XCTAssertNil(again.templateLine)
+    }
+
+    func testRegenerateKeepsTheRecordedTemplateWhateverSettingsSayNow() async throws {
+        var (cfg, input, work) = try processOneEnv()
+        cfg.summarise.template = "interview"
+        try SpeakerHints(participants: "Anna (Acme); onboarding project kickoff").save(workDir: work, base: "demo")
+        _ = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: "ca"),
+                                      stableChecks: 1, stableDelay: 0)
+        // Settings changed and the key is on: the existing note keeps its shape.
+        var later = cfg
+        later.summarise.template = "standup"
+        later.summarise.untouchedSheetAuto = true
+        let r = await Pipeline.regenerate(base: "demo", options: .init(), config: later, deps: deps(Calls()))
+        XCTAssertEqual(r.status, .done, r.message)
+        XCTAssertEqual(r.templateLine, "Summary template for demo: Interview")
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "demo")?.resolved, "interview")
+        // An explicit choice still wins; the recording's own pick too.
+        let explicit = await Pipeline.regenerate(base: "demo", options: .init(templateID: "standup"), config: later, deps: deps(Calls()))
+        XCTAssertEqual(explicit.templateLine, "Summary template for demo: Stand-up")
+        try LanguageOverride(template: "project_meeting").save(workDir: work, base: "demo")
+        TranscriptMeta.storeTemplate(TemplateRecord(requested: "interview", resolved: "interview", source: "settings"),
+                                     workDir: work, base: "demo")
+        let picked = await Pipeline.regenerate(base: "demo", options: .init(), config: later, deps: deps(Calls()))
+        XCTAssertEqual(picked.templateLine, "Summary template for demo: Project meeting", "a pick made since beats the record")
+    }
+
+    func testRegenerateWithoutARecordResolvesAsBefore() async throws {
+        var (cfg, input, work) = try processOneEnv()
+        _ = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: "ca"),
+                                      stableChecks: 1, stableDelay: 0)
+        XCTAssertNil(TemplateRecord.load(workDir: work, base: "demo"))
+        cfg.summarise.template = "standup"
+        let r = await Pipeline.regenerate(base: "demo", options: .init(), config: cfg, deps: deps(Calls()))
+        XCTAssertEqual(r.templateLine, "Summary template for demo: Stand-up")
+        // The meta file exists (it holds the language), so the regenerate records what this note now has.
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "demo")?.resolved, "standup")
+        XCTAssertEqual(TranscriptMeta.load(workDir: work, base: "demo")?.dominantLanguage, "ca")
+    }
+
+    func testRegenerateNeverCreatesAMetaFileOrOneForAVariant() async throws {
+        let (cfg, notes, work) = try makeEnv()
+        var c = cfg
+        c.summarise.template = "interview"
+        let r = await Pipeline.regenerate(base: "demo", options: .init(templateID: "standup"), config: c, deps: deps(Calls()))
+        XCTAssertEqual(r.status, .done, r.message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "demo").path),
+                       "work files that were cleared are not recreated by a regenerate")
+        try "SPEAKER_00: variant words".write(
+            to: Pipeline.cachedTranscriptURL(workDir: work, base: "demo@m-auto"), atomically: true, encoding: .utf8)
+        try "# Meeting notes\n\nVARIANT OLD".write(to: notes.appendingPathComponent("demo@m-auto.md"), atomically: true, encoding: .utf8)
+        TranscriptMeta.store(dominant: "ca", workDir: work, base: "demo@m-auto")
+        _ = await Pipeline.regenerate(base: "demo@m-auto", options: .init(templateID: "standup"), config: c, deps: deps(Calls()))
+        XCTAssertNil(TemplateRecord.load(workDir: work, base: "demo@m-auto"))
+    }
+
+    func testTheTemplateLineIsOnlyOnANoteThatWasWritten() async throws {
+        var (cfg, input, _) = try processOneEnv()
+        cfg.summarise.template = "interview"
+        var deferred = processDeps(Calls(), code: nil)
+        deferred.summarise = { _, _, _, _ in throw RetryableDependencyError("Ollama is away") }
+        let r = await Pipeline.processOne(path: input, config: cfg, deps: deferred, stableChecks: 1, stableDelay: 0)
+        XCTAssertNotEqual(r.status, .done)
+        XCTAssertNil(r.templateLine, "a deferred retry does not log the template again")
+    }
+
+    func testKeyOffAndNothingNamedWritesNothingNew() async throws {
+        var (cfg, input, work) = try processOneEnv()
+        cfg.summarise.neutralDefault = true   // the neutral layout applies, but nothing named a template
+        let r = await Pipeline.processOne(path: input, config: cfg, deps: processDeps(Calls(), code: nil),
+                                          stableChecks: 1, stableDelay: 0)
+        XCTAssertEqual(r.status, .done, r.message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "demo").path))
+    }
+
+    func testTemplateFieldsAreAdditive() throws {
+        let work = TestTemp.root.appendingPathComponent("distavo-meta-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        // A file written before the template fields existed still loads, and has no record.
+        try Data(#"{"version":1,"dominant_language":"ca","owner_speaker":"SPEAKER_00"}"#.utf8)
+            .write(to: TranscriptMeta.url(workDir: work, base: "old"))
+        XCTAssertEqual(TranscriptMeta.load(workDir: work, base: "old")?.dominantLanguage, "ca")
+        XCTAssertNil(TemplateRecord.load(workDir: work, base: "old"))
+        // Storing a record into it keeps the language and the owner.
+        TranscriptMeta.storeTemplate(.init(requested: "auto", resolved: "interview", source: "settings"), workDir: work, base: "old")
+        XCTAssertEqual(TranscriptMeta.load(workDir: work, base: "old")?.ownerSpeaker, "SPEAKER_00")
+        XCTAssertEqual(TemplateRecord.load(workDir: work, base: "old")?.resolved, "interview")
+        // Clearing it removes a file that holds nothing else.
+        TranscriptMeta.storeTemplate(nil, workDir: work, base: "only")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "only").path))
+        TranscriptMeta.storeTemplate(.init(requested: "x", resolved: nil, source: "recording"), workDir: work, base: "only")
+        TranscriptMeta.storeTemplate(nil, workDir: work, base: "only")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TranscriptMeta.url(workDir: work, base: "only").path))
+        // An unknown version is not read.
+        try Data(#"{"version":2,"template_requested":"auto"}"#.utf8).write(to: TranscriptMeta.url(workDir: work, base: "v2"))
+        XCTAssertNil(TemplateRecord.load(workDir: work, base: "v2"))
+    }
+
     func testRegenerateResolvesAutoNoteLanguageLikeProcessOne() async throws {
         let (cfg, input, work) = try processOneEnv()
         let calls = Calls()

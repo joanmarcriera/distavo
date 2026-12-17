@@ -19,6 +19,11 @@ struct TemplatesSection: View {
     }
     @State private var rows: [FolderRow] = []
     @State private var loaded = false
+    /// The newest recordings' template records (`TemplateRecord.recentUses`), read off the main actor.
+    @State private var recentUses: [StopSheetTemplate.UsedRecording] = []
+
+    /// One line when a fixed Note template keeps shaping notes of meetings it does not fit (count and name only).
+    private var templateHint: String? { StopSheetTemplate.hint(config: model.draft, recent: recentUses) }
 
     private var bundled: [SummaryTemplate] { SummaryTemplateCatalog.bundledTemplates }
 
@@ -37,6 +42,13 @@ struct TemplatesSection: View {
             }
             .withHelp("A template changes which sections the note has, to suit the kind of meeting: Stand-up (updates, plans, blockers), 1:1, Interview, Sales call, Lecture or Advice call (an accountant, lawyer or financial adviser: the advice, the figures, who does what) — or your own. The rest of the prompt (note owner, speakers, language, facts ledger) is unchanged, and section headings stay in English whatever language the note is written in. Choose ‘Auto’ to let Distavo pick from who was in the meeting (consultancy, interview, stand-up…) and say so in the note footer, or ‘None’ for the standard 16-section note. You can pick a different template for one recording in the “Who was in this meeting?” window after you stop recording, and per folder below. Works with Ollama, the downloaded Gemma model and Apple Intelligence.")
             SettingCaption("Which sections the note has. None keeps the standard note.")
+
+            Toggle("Use Auto for recordings with no template chosen",
+                   isOn: $model.draft.summarise.untouchedSheetAuto)
+                .withHelp("The window after recording already starts on Auto, so a recording you save with it untouched is picked from the participants. This switch covers the recordings that never got a template choice: ones where you pressed Skip, where the question is switched off, files you dropped in, and ‘Ask Me Later’ until you answer. With it on they use Auto instead of the fixed ‘Note template’ above, when that is a template Auto can pick (Stand-up, 1:1, Interview, Sales call, Lecture, Advice call, Consultancy, Project meeting; not None, Auto, Custom or the specialised ones), and when Auto finds nothing in the participants they get the standard note, as the window after recording does with Auto (a meeting without interview words is not an interview). A template you pick for one recording (including ‘Default from Settings’ in that window) and a folder rule below still win. Off: those recordings use the ‘Note template’ above, as before.")
+            if let hint = templateHint {
+                SettingCaption(hint)
+            }
 
             DisclosureGroup("Custom template") {
                 VStack(alignment: .leading, spacing: 6) {
@@ -93,6 +105,10 @@ struct TemplatesSection: View {
             }
         }
         .onAppear(perform: loadRows)
+        .task {
+            let work = Config.resolvePath(model.draft.workDir)
+            recentUses = await Task.detached(priority: .utility) { TemplateRecord.recentUses(workDir: work) }.value
+        }
         .onChange(of: rows) { _, new in storeRows(new) }
     }
 

@@ -18,8 +18,9 @@
 //     signal: rule 3 applies. Only a call that WAS seen can end (review of k, 2026-11-09).
 // Wiring: `CallEndStop` (below) is how the built-in recorder uses it today, for a recording made while meeting
 // detection is on and `meeting_detection.stop_when_call_ends` is on (both off by default, also on fresh installs).
-// The calendar-driven start (Auto-record 2/4/6) does not exist in the app yet; when it does, it uses
-// `MeetingSchedule.endPolicy(for:startedAt:)` + `callSignal(for:callActive:)` instead.
+// The schedule's start (docs/scheduled-recording.md) uses the same `CallEndStop` path, armed for the recording it started
+// (`ScheduledRecordingEnd.callEndArmed`); its "ask at the scheduled end" is `ScheduledRecordingEnd.observe`, not rule 3.
+// `MeetingSchedule.endPolicy(for:startedAt:)` + `callSignal(for:callActive:)` are not used by the app.
 import Foundation
 
 public struct MeetingEndPolicy: Equatable, Sendable {

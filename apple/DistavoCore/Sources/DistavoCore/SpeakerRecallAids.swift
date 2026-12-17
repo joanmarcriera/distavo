@@ -88,16 +88,26 @@ public enum SpeakerRecallAids {
         }.filter { !$0.lines.isEmpty }
     }
 
+    /// "Teams, 15 min": the length alone, when nothing proves when the recording started.
+    public static func lengthLine(callApp: String?, durationSeconds: Double) -> String? {
+        guard durationSeconds.isFinite else { return nil }
+        let app = (callApp ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (app.isEmpty ? "" : app + ", ") + "\(max(1, Int((durationSeconds / 60).rounded()))) min"
+    }
+
     /// "Teams, 15:15–15:30, 15 min" (app omitted when unknown). The time zone is injected, never read globally.
-    public static func contextLine(callApp: String?, start: Date, durationSeconds: Double, timeZone: TimeZone) -> String {
+    /// With the duration unknown (a recording still queued and no longer on disk) the line is the start time alone.
+    public static func contextLine(callApp: String?, start: Date, durationSeconds: Double?, timeZone: TimeZone) -> String {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
         func hm(_ d: Date) -> String {
             let c = cal.dateComponents([.hour, .minute], from: d)
             return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
         }
+        let app = (callApp ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = app.isEmpty ? "" : app + ", "
+        guard let durationSeconds, durationSeconds.isFinite else { return prefix + hm(start) }
         let end = start.addingTimeInterval(max(0, durationSeconds))
         let minutes = max(1, Int((durationSeconds / 60).rounded()))
-        let app = (callApp ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (app.isEmpty ? "" : app + ", ") + "\(hm(start))–\(hm(end)), \(minutes) min"
+        return prefix + "\(hm(start))–\(hm(end)), \(minutes) min"
     }
 }

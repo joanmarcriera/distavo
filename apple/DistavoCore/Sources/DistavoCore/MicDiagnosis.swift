@@ -44,7 +44,7 @@ public enum MicDiagnosis {
         if inputMuted {
             return Result(cause: .inputMuted,
                           message: "\u{201C}\(device)\u{201D} is muted or its input volume is zero.",
-                          actions: [.switchInput, .ignore])
+                          actions: [.switchInput, .openMicrophoneSettings, .ignore])   // the Sound pane has the mute and volume
         }
         return Result(cause: .unknown,
                       message: "Nothing is coming in from \u{201C}\(device)\u{201D}. Is it muted, switched on, or is another input meant?",

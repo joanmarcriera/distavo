@@ -41,3 +41,6 @@ cannot be written; keep an in-memory set of offered bases as the fallback. The U
 - Found while writing this: the recorder sheet writes `Alex (Alex, me): role` for a named owner, but
   `SpeakerSuggestions.role(in:)` searches for `(me): `, so the role is never recalled for a named owner (works for "Me").
   Fix both in one place when the form is extracted (item 3).
+
+## Decision (2026-12-05, branch `lane/names-later`)
+App half built behind `notes.ask_participants_for_dropped_files` (off). `decide`/`offerPlan` run in the queue loop's `begin`, BEFORE `Pipeline.processOne`, so the question is still asked. But `processOne` then calls `DuplicateCallLink.register`, which STILL copies a same-call twin's sheet into `<base>.speakers.json` without asking (with `notes.link_duplicate_calls` on): the first note is written with the copied names. `register` was left unchanged (the smaller, safer choice). The owner is asked afterwards: the form opens on the sheet as saved (the copy), so they confirm or correct it, and a correction regenerates the note (`LateAnswer`). The file is never held back. More than three pending files: nobody is asked and each is marked, so a later pass does not ask about days-old imports. The recorder marks every take it saves, both halves of a split included. See CLAUDE.md "Names later".

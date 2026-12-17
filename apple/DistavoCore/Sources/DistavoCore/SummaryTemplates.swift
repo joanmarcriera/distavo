@@ -246,6 +246,9 @@ public enum SummaryTemplateCatalog {
 
     /// Id of the sales-call log template (who, firm, their work, objections, next step and date, promises).
     public static let salesCallLogID = "sales_call_log"
+    /// Id of the interview-debrief template: the owner's OWN interview, as the candidate. Chosen by hand only:
+    /// `TemplateAutoPick` never returns it (a recruiter or interviewer in the participants line still picks "interview").
+    public static let interviewDebriefID = "interview_debrief"
     /// Id of the played-back course / video template.
     public static let playbackID = "playback"
 
@@ -265,6 +268,33 @@ public enum SummaryTemplateCatalog {
 
         ## Steps, terms and tools
         Any procedure, product, acronym or tool named, one line each. Write "none stated" if there are none.
+        """)
+
+    /// Id of the day-log template (`DayMap`): the owner working alone and talking to tools, not a meeting.
+    public static let dayLogID = "day_log"
+
+    /// The solo stretches of a day joined into one recording (docs/superpowers/specs/2026-12-09-day-map-design.md).
+    /// Chosen for a recording that has a `.daylog.json`, and pickable by hand; Auto never picks it (no rules).
+    static let dayLog: SummaryTemplate = bundled(dayLogID, "Day log", "Working alone and talking to tools, not a meeting.", """
+        This is one person working alone through a day and speaking aloud: dictating to software assistants, \
+        thinking aloud, short remarks. It is NOT a meeting. There is no counterpart: do not invent attendees, an \
+        opportunity, a follow-up with anyone or an email, and do not treat an assistant's read-aloud answers as a \
+        participant. Keep the order of the day. Leave out false starts and repeated dictation.
+
+        ## What I worked on
+        One bullet per piece of work, in order, in the speaker's own terms.
+
+        ## Decisions and instructions I gave
+        What was decided or asked for, one line each. Write "none stated" if there are none.
+
+        ## Ideas and things to come back to
+        Thoughts said aloud that were not acted on. Write "none stated" if there are none.
+
+        ## Action items
+        Use this table:
+
+        | Action | Owner | Deadline | Evidence | Confidence |
+        |---|---|---|---|---|
         """)
 
     /// Footer line when a note was written with the playback template (chosen by hand or by the gate), so the
@@ -342,6 +372,27 @@ public enum SummaryTemplateCatalog {
         | Step | Owner | Deadline | Evidence | Confidence |
         |---|---|---|---|---|
         """),
+        bundled(interviewDebriefID, "Interview debrief", "For your own interview: the role as stated, the questions you were asked and how you answered, what you asked, what you promised, what to prepare, next steps.", """
+        This is a job interview in which the note owner was the candidate. Write it from the candidate's side, as preparation for what follows. Use only what was said: never invent a company, a role, a question, a figure, a date or a promise, and write "not stated" for anything the transcript does not give. Do not judge how the interview went and do not state a hiring decision.
+
+        ## Role and company as stated
+        The role, the company or team and who the interviewers were, exactly as they were given.
+
+        ## Questions I was asked
+        One bullet per question put to the note owner, in the order asked, each followed by a one-line gist of how the note owner answered. Add no answer that was not given.
+
+        ## What I asked them
+        One bullet per question the note owner put to the interviewers, with a one-line gist of what they said back.
+
+        ## What I promised to send or do
+        One bullet per thing the note owner said they would send, check or do, with the date if one was given.
+
+        ## What to prepare for the next round
+        Topics the interviewers raised, doubts they voiced or things they said would come next, which the note owner should be ready for. Only what was said.
+
+        ## Next steps and dates as stated
+        The agreed next step, who owns it and any date or time, exactly as stated. Write "not stated" if none was given.
+        """),
         bundled("sales_call", "Sales call", "Needs, budget, objections and next steps.", """
         This is a sales or discovery call. Separate what the prospect said from what the seller said. Do not invent prices, quantities or commitments.
 
@@ -393,6 +444,7 @@ public enum SummaryTemplateCatalog {
         ## Possible transcription corrections
         """),
         playback,
+        dayLog,
         bundled("lecture", "Lecture", "Key concepts, examples, terms and questions.", """
         This is a lecture, talk or seminar. Capture what was taught, in the speaker's own terms, for someone revising later. Do not add material the speaker did not cover.
 
@@ -653,31 +705,81 @@ public enum SummaryTemplateCatalog {
     public static func resolveWithReason(config: Config, folder: String = "", sidecarID: String? = nil,
                                          participants: String? = nil, transcript: String = "")
         -> (template: SummaryTemplate?, note: String?) {
+        let r = resolution(config: config, folder: folder, sidecarID: sidecarID,
+                           participants: participants, transcript: transcript)
+        return (r.template, r.note)
+    }
+
+    /// Which level of the resolution order named the template.
+    public enum Source: String, Sendable { case recording, folder, settings, settingsPick = "settings_pick", none }
+
+    /// `resolveWithReason` plus what was asked for: `requestedID` is the id the winning level named (after
+    /// `untouched_sheet_auto`: "auto" for a recording with no pick; nil when nothing named one) and `source`
+    /// the level (Vikunja #6667). The template may differ from the request: "auto" resolves to a bundled one.
+    public struct Resolution: Sendable {
+        public let template: SummaryTemplate?
+        public let note: String?
+        public let requestedID: String?
+        public let source: Source
+    }
+
+    /// `settingsRowPicked`: the owner chose "Default from Settings" on the stop sheet for this recording (a
+    /// deliberate choice, never replaced by Auto, and not counted as unpicked by the Settings hint).
+    public static func resolution(config: Config, folder: String = "", sidecarID: String? = nil,
+                                  participants: String? = nil, transcript: String = "",
+                                  settingsRowPicked: Bool = false) -> Resolution {
         let r = resolveNamed(config: config, folder: folder, sidecarID: sidecarID,
-                             participants: participants, transcript: transcript)
+                             participants: participants, transcript: transcript, settingsRowPicked: settingsRowPicked)
         // No template applies ("none", unset, unknown id, auto with nothing to go on): the opt-in neutral
         // layout instead of the stock job-search one (#6666).
-        if r.template == nil, config.summarise.neutralDefault { return (neutralDefault, nil) }
+        if r.template == nil, config.summarise.neutralDefault {
+            return Resolution(template: neutralDefault, note: nil, requestedID: r.requestedID, source: r.source)
+        }
         return r
     }
 
+    /// True for a bundled template id (not none, auto, custom, empty or unknown).
+    public static func isFixedBundled(_ id: String) -> Bool {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return bundledTemplates.contains { $0.id == key }
+    }
+
+    /// The Settings values `untouched_sheet_auto` replaces by Auto for a recording nobody picked a template for:
+    /// a bundled template that Auto has words for. One Auto can never pick (UK contracting, playback, interview
+    /// debrief, sales call log...) is a deliberate choice and stays.
+    public static func autoReplaces(_ id: String) -> Bool {
+        isFixedBundled(id) && TemplateAutoPick.hasRules(for: id)
+    }
+
     private static func resolveNamed(config: Config, folder: String, sidecarID: String?,
-                                     participants: String?, transcript: String)
-        -> (template: SummaryTemplate?, note: String?) {
+                                     participants: String?, transcript: String,
+                                     settingsRowPicked: Bool) -> Resolution {
         func named(_ s: String?) -> String? {
             let t = s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return t.isEmpty ? nil : t
         }
-        let chosen = named(sidecarID)
-            ?? named(folderTemplateID(folder: folder, map: config.summarise.folderTemplates))
-            ?? named(config.summarise.template)
-        guard let id = chosen else { return (nil, nil) }
+        var source = Source.none
+        var chosen: String?
+        if let id = named(sidecarID) { chosen = id; source = .recording }
+        else if let id = named(folderTemplateID(folder: folder, map: config.summarise.folderTemplates)) { chosen = id; source = .folder }
+        else if let id = named(config.summarise.template) {
+            chosen = id; source = settingsRowPicked ? .settingsPick : .settings
+            // #6667: nobody picked a template for this recording, so a fixed Settings one (the stale-default
+            // trap) gives way to Auto when the owner asked for that, with the result Auto gives an untouched
+            // sheet: when it finds nothing the note is a standard one (Auto knows this template's words, so a
+            // meeting without them is not that kind of meeting). A template Auto cannot pick stays.
+            if config.summarise.untouchedSheetAuto, !settingsRowPicked, autoReplaces(id) { chosen = autoID }
+        }
+        guard let id = chosen else { return Resolution(template: nil, note: nil, requestedID: nil, source: .none) }
         if id.lowercased() == autoID {
             guard let pick = TemplateAutoPick.pick(participants: participants, transcript: transcript),
-                  let t = template(id: pick.id, config: config) else { return (nil, nil) }
-            return (t, "Template: \(t.name) (auto, matched \(pick.reason))")
+                  let t = template(id: pick.id, config: config) else {
+                return Resolution(template: nil, note: nil, requestedID: autoID, source: source)
+            }
+            return Resolution(template: t, note: "Template: \(t.name) (auto, matched \(pick.reason))",
+                              requestedID: autoID, source: source)
         }
-        return (template(id: id, config: config), nil)
+        return Resolution(template: template(id: id, config: config), note: nil, requestedID: id.lowercased(), source: source)
     }
 }
 
@@ -726,6 +828,21 @@ public enum TemplateAutoPick {
         // Whole-word match (so "cv" does not match "cvs-like" and "ceo" not "oceon").
         text.range(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: word) + "(?![\\p{L}\\p{N}])",
                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Whether Auto has words for this template at all. A template without any (a custom one, UK contracting,
+    /// playback) cannot be judged against a participants text.
+    public static func hasRules(for id: String) -> Bool {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return rules.contains { $0.id == key }
+    }
+
+    /// Whether `text` contains any of the words that name or hint at this template (whole words, any case).
+    /// A presence test: unlike `pick` it is not affected by another template scoring as high.
+    public static func mentions(id: String, in text: String) -> Bool {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let rule = rules.first(where: { $0.id == key }) else { return false }
+        return (rule.strong + rule.weak).contains { contains(text, $0) }
     }
 
     public static func pick(participants: String?, transcript: String) -> Pick? {

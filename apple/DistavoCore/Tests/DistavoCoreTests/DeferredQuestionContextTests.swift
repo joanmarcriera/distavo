@@ -21,8 +21,34 @@ final class DeferredQuestionContextTests: XCTestCase {
     func testNothingKnownIsEmptyButKeepsTheContextLine() {
         let c = build()
         XCTAssertTrue(c.isEmpty)
-        XCTAssertTrue(c.contextLine.hasPrefix("Teams, "), c.contextLine)
-        XCTAssertTrue(c.contextLine.hasSuffix(", 15 min"), c.contextLine)
+        XCTAssertTrue(c.contextLine?.hasPrefix("Teams, ") == true, c.contextLine ?? "nil")
+        XCTAssertTrue(c.contextLine?.hasSuffix(", 15 min") == true, c.contextLine ?? "nil")
+    }
+
+    func testNoStartGivesTheLengthAloneAndNothingAtAllWithoutThat() {
+        let c = DeferredQuestionContext.build(callApp: "Teams", recordingStart: nil, durationSeconds: 900, timeZone: utc,
+                                              calendar: nil, scratchpad: nil, bookmarks: nil, segments: [])
+        XCTAssertEqual(c.contextLine, "Teams, 15 min")
+        XCTAssertTrue(c.isEmpty)
+        let none = DeferredQuestionContext.build(callApp: "Teams", recordingStart: nil, durationSeconds: nil, timeZone: utc,
+                                                 calendar: nil, scratchpad: nil, bookmarks: nil, segments: [])
+        XCTAssertNil(none.contextLine)
+        XCTAssertFalse(none.hasAnythingToShow)
+    }
+
+    func testSpeakerLinesAndLabelsLoseControlAndBidiCharacters() {
+        let hostile = "We are hiring\u{202E} for the London\u{200B} team and\nthe budget is 85000 pounds."
+        let segs = [TranscriptSegments.Segment(start: 6, end: 12, text: hostile, speaker: "SPEAKER\u{202E}_00\n")]
+        let c = build(segments: segs)
+        XCTAssertEqual(c.speakers.first?.speaker, "SPEAKER_00")
+        XCTAssertEqual(c.speakers.first?.lines.first?.text, "We are hiring for the London team and the budget is 85000 pounds.")
+    }
+
+    func testKeyMomentLabelsAreCleanedAndCapped() {
+        let marks = RecordingBookmarks(marks: [.init(offsetSeconds: 1, label: "Price\u{202E}\n" + String(repeating: "x", count: 300))])
+        let label = build(bookmarks: marks).keyMoments.first ?? ""
+        XCTAssertFalse(label.contains("\u{202E}") || label.contains("\n"))
+        XCTAssertLessThanOrEqual(label.count, DeferredQuestionContext.maxLineChars + 1)
     }
 
     func testAttendeesKeepOnlyPlausibleNamesDedupedAndCapped() {

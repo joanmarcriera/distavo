@@ -150,6 +150,7 @@ extension WatcherController {
             isPaused: { self.isPaused },
             isCancelled: { self.queueModel.isCancelled(base: baseOf($0)) },
             begin: { url in
+                self.offerNamesForDroppedFile(url, pendingCount: pending.count, config: cfg)   // off unless asked for; never holds the file
                 self.setStatus("Processing \(url.lastPathComponent)…")
                 self.log("Processing \(url.lastPathComponent)")
                 self.queueModel.begin(base: baseOf(url), path: url.path)

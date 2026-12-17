@@ -1,0 +1,123 @@
+# Day mode: record the day (plan and spec, 3 Dec 2026)
+
+Download (Direct) edition only. Off until the owner allows it on this Mac. Decisions of 23 Nov 2026:
+Direct first; a session without the owner's voice can be deleted, but only once the owner switches that on (kept and marked by default, decided 2026-12-06); a Mac whose owner has not agreed stays out.
+
+## What it does
+
+Menu **Record the Day** (2 h, 4 h, 8 h, 10 h, until I stop). The built-in recorder runs for that long and the day is
+cut into sessions; every session is an ordinary recording, so it gets an ordinary note. Nobody is asked anything
+during the day: no speakers question, no silence notices, no "two meetings?" question.
+
+## 1. Sessions (`DaySessionCutter`, pure, fed the recorder's once-a-second levels)
+
+- A session ends after 4 minutes without sound on both channels (`day_mode.session_silence_minutes`, 1-30).
+  The take is saved, the next one starts at once.
+- A take in which nothing was heard is thrown away and replaced every 10 minutes, so a session never opens with
+  more than 10 minutes of silence and a silent night leaves no files.
+- "Quiet" is measured against the day so far, per channel, as in `TwoMeetingsSplit` rule 4 (a real room sits on
+  the fixed noise gate). Until a channel has shown speech the fixed gate is used. A noise of 2 s or less does
+  not end a quiet stretch as long as 80% of it is quiet. Levels that are not numbers, and time nobody measured,
+  end a quiet stretch: unknown never cuts and never discards. They are not counted as sound either, so a
+  stalled tick does not turn a silent take into a session.
+- The recorder's microphone auto-switch, silence notices, call-end stop and level warnings are off during a day.
+- A take needs 5 seconds of sound to be a session. Less is noise and is thrown away.
+- The day ends at the chosen length, at Stop, or at Quit. The 8-hour limit of a single recording ends a session,
+  not the day.
+- Stop ends the day: the running take is saved when it holds a session and thrown away when nothing was heard.
+  "Stop and delete recording" deletes the running take and ends the day. A take in which the owner typed Quick
+  Notes or marked a key moment is always saved.
+- If the recorder will not start the next take it is tried three times, ten seconds apart; then the day ends
+  with a notification.
+- Each take carries `<base>.day.json` in the work folder from its first second (so a take recovered after a
+  crash is still a day session). It moves with the other sidecars.
+
+## 2. Is the owner's voice in the session? (`DayModeVoiceCheck`, pure)
+
+Runs in the pipeline right after transcription, before anything of the transcript is written, only for a
+recording with a `.day.json` and only when day mode is allowed on this Mac.
+
+| Verdict | When | What happens |
+|---|---|---|
+| present | a speaker scores 0.60 or more against the owner's remembered voice | note as usual |
+| absent | the owner's voice is remembered, every speaker with 2 s or more of talk has a voice sample, and every one scores under 0.30 | session deleted when `delete_without_my_voice` is on (the default is off: kept, and the note says it would have been deleted) |
+| uncertain | everything else | session kept, the note says why |
+
+Uncertain, with the reason in the note: voice profiles are off or not in this edition; `note_owner` is not a
+name; the owner's voice is not remembered; a speaker talked too little for a sample; the best score is between
+0.30 and 0.60; the transcript has no speakers. Both numbers are guesses until they are measured on real days.
+
+A speaker label is not always one person, so each label is sampled in up to 12 stretches of 10 s or more spread
+over the session; one stretch that is the owner's makes the session "present".
+
+Never deleted, whatever the voices say (kept and marked instead, review of 3 Dec 2026):
+
+- the owner typed Quick Notes or marked a key moment in the session;
+- the session was transcribed in parts (over 90 minutes): labels are per part and a part may be missing;
+- the speakers come from the stereo channels (`transcribe.channel_speakers`): everybody at the microphone is
+  one label. With that option on, day mode therefore deletes (when deleting is switched on) only sessions with no words;
+- the session already has a note;
+- the session was kept once: the decision is written into `.day.json` (`kept`) and a retry or a reprocess does
+  not judge it again.
+
+## 3. Deletion (`DayModeDisposal`)
+
+Only with `day_mode.delete_without_my_voice` on (off by default). What follows is what happens then.
+
+Absent, or a session with no words at all: the recording, the work WAV and every sidecar of that base (the
+kinds listed in `DayModeDisposal.sidecarKinds`, so a neighbour named `<base>.v2` keeps its files) are removed
+for good (not moved to the Bin). No transcript, note or sample of it is written. One line stays in
+`day-mode-ledger.json` (work folder): start time, length, the reason. No names, no text. The day log lists them
+under "Day mode".
+
+`day_mode.delete_without_my_voice` is OFF by default (decided 2026-12-06): absent from a config, or on a fresh
+install, it is off, and a session in which the owner's voice was not heard is kept, with a line in the note saying
+it would have been deleted. Deleting needs the owner to switch the key on in Settings (a config that already holds
+`true` keeps it; there is no migration of configs that already saved `true`: day mode has not been released and the only such config is the owner's, where it is off). Use the off state to check the rule on real days first.
+A one-off "Process a recording with…" run never deletes.
+
+A kept session with no words (deleting is off, or the session is protected) has nothing to make a note from.
+It is not a failure: it is set aside like a too-short recording (`.tooshort` marker, reason
+`DayModeDisposal.keptWithoutWords`), with a log line and no notification. The menu lists it with the too-short
+recordings, which can be moved to the Bin from there.
+
+## 3a. What the log says (numbers only)
+
+Added after the first real day (4 Dec 2026), when the verdicts had to be measured again by hand.
+
+- Per judged session, one line from `DayModeVoiceCheck.logLine`: the verdict, the best score against the
+  owner's voice, how many speakers and stretches were compared, and what was done. For example
+  `Day mode check: your voice was not heard, best 0.11, 2 speakers, 9 stretches compared; kept and marked`.
+  No name, no speaker label, no word of the transcript.
+- Per take that ends, one line from `DaySessionCutter.levelSummary`: the length of the take, how many seconds
+  counted as sound and how many of them were sound only by the day's own quiet limit (under 0.008), the quiet
+  limits in use, and the 10th and 90th percentile level of the day so far per channel. This is what a change
+  to the cutter's limits has to be argued from.
+
+## 4. Settings and the per-Mac permission
+
+`day_mode` in the config file:
+
+- `allowed_machine`: empty = off (every existing config and every fresh install). Settings > Recording >
+  "Day mode" asks one question ("This Mac is mine, or its owner has agreed to all-day recording") and stores a
+  hash of this Mac's hardware id. A config copied or migrated to another Mac does not match, so day mode is off
+  there until someone answers the question on that Mac.
+- `allowed_on`: the date of that answer.
+- `session_silence_minutes`, `delete_without_my_voice` (off unless switched on).
+
+Without the permission the menu has no day-mode item, the recorder writes no `.day.json`, and the pipeline
+deletes nothing.
+
+## 5. Edition gate
+
+All app code of day mode is inside `#if EDITION_DIRECT`: the menu, the Settings section, the recorder's day
+loop and the pipeline hook (`PipelineDeps.dayModeAllowed`, nil elsewhere). The pure logic in DistavoCore is
+compiled into every edition and does nothing there. `ops/pre-tag-check.sh`-style gate: the App Store binary
+must not contain the string "Record the Day".
+
+## Not in this step
+
+Pause for a private stretch, the red dot with the day's elapsed time, cutting when a call starts or ends, calendar-based
+cuts, the end-of-day review window, solo-note template per session (the opt-in `non_meeting_guard` already
+does this per recording), one loaded transcription model for the whole day (task 4019: the engine still loads a
+model per file, about 50 MB growth per session; quit and reopen after a long day).

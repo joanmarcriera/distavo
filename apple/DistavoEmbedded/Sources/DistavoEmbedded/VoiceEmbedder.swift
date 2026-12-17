@@ -8,7 +8,8 @@ import DistavoCore
 ///
 /// FluidAudio's WeSpeaker embedding model (already a dependency for Parakeet), through its public
 /// `DiarizerManager.extractSpeakerEmbedding`. That call takes at most ten seconds of 16 kHz mono audio, so
-/// each stretch is cut into windows of up to ten seconds; the sample is the mean of the windows, renormalised.
+/// each stretch is cut into windows of up to ten seconds; `VoiceConsensus` joins the windows (the mean of
+/// those that agree) or refuses a label that is several voices, which is returned as an EMPTY vector.
 /// The two Core ML models are a separate one-time download into Distavo's models folder; nothing is downloaded
 /// unless `transcribe.voice_profiles` is on and a voice has to be computed.
 /// Per-call lifetime, under the model lock: nothing model-sized outlives `embeddings`.
@@ -44,7 +45,7 @@ public enum VoiceEmbedder {
             defer { manager.cleanup() }
             var out: [String: [Float]] = [:]
             for speaker in ranges.keys.sorted() {
-                var sum: [Float] = [], windows = 0
+                var windows: [[Float]] = []
                 for range in ranges[speaker]! {
                     var start = range.lowerBound
                     while range.upperBound - start >= minWindowSeconds {
@@ -53,14 +54,16 @@ public enum VoiceEmbedder {
                            samples.count >= Int(minWindowSeconds * sampleRate),
                            let e = try? manager.extractSpeakerEmbedding(from: samples),
                            e.allSatisfy({ $0.isFinite }) {
-                            if sum.isEmpty { sum = e } else if sum.count == e.count { for i in e.indices { sum[i] += e[i] } }
-                            windows += 1
+                            windows.append(e)
                         }
                         start = end
                     }
                 }
-                let norm = sum.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
-                if windows > 0, norm > 1e-6 { out[speaker] = sum.map { $0 / norm } }
+                switch VoiceConsensus.combine(windows) {
+                case .voice(let sample): out[speaker] = sample
+                case .severalVoices: out[speaker] = []   // the contract with VoiceRecognition (VoiceConsensus.swift)
+                case .none: break
+                }
             }
             return out
         }

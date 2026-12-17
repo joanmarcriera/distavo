@@ -3,8 +3,11 @@
 //
 // A voice sample here is a speaker embedding: a short list of numbers computed from a person's speech by the
 // engine in DistavoEmbedded (`VoiceEmbedder`). It is BIOMETRIC DATA. So:
-//   - nothing is computed, stored or matched unless `transcribe.voice_profiles` is on (off for every config
-//     predating the key and for fresh installs);
+//   - nothing is stored or matched against a remembered voice unless `transcribe.voice_profiles` is on (off
+//     for every config predating the key and for fresh installs). The one use without the option: a recording
+//     transcribed in parts (`LongRecording`, over 90 min) has its part speakers compared with each other, in
+//     memory, to give them one set of labels, as the diariser does inside a part; nothing is kept, and the
+//     voice model is not downloaded for it (`PipelineDeps.voiceModelReady`);
 //   - a voice is stored only for a speaker the owner NAMED and ticked "Remember this voice" for;
 //   - the store is one file, `voice-profiles.json`, in the Distavo support folder (never in the notes or
 //     recordings folders, which may be synced), permissions 0600, deleted when the last profile goes;
@@ -198,8 +201,11 @@ public struct VoiceProfileStore: Codable, Equatable, Sendable {
     /// Speaker label -> the profile it is, for the speakers that clear the threshold and the margin.
     /// With `team`, a speaker that clears the threshold but not the margin is settled by who usually meets
     /// with the speakers matched on voice alone (see VoiceTeams.swift); without it nothing changes.
+    /// `mayShare`: whether two speaker labels may be given the same profile (labels of a recording transcribed
+    /// in parts that were never heard in the same part); nil = never, two speakers never share a profile.
     public func match(speakers: [String: [Float]], threshold: Float = VoiceProfileStore.defaultThreshold,
-                      margin: Float = VoiceProfileStore.defaultMargin, team: VoiceTeams? = nil) -> [String: VoiceMatch] {
+                      margin: Float = VoiceProfileStore.defaultMargin, team: VoiceTeams? = nil,
+                      mayShare: ((String, String) -> Bool)? = nil) -> [String: VoiceMatch] {
         var candidates: [(label: String, profile: Int, match: VoiceMatch)] = []
         var close: [(label: String, scores: [Float])] = []   // over the threshold, inside the margin
         for label in speakers.keys.sorted() {
@@ -219,9 +225,13 @@ public struct VoiceProfileStore: Codable, Equatable, Sendable {
             candidates.append((label, best, VoiceMatch(name: profiles[best].name, score: bestScore, runnerUp: second)))
         }
         var out: [String: VoiceMatch] = [:], taken = Set<Int>()
-        for c in candidates.sorted(by: { $0.match.score != $1.match.score ? $0.match.score > $1.match.score : $0.label < $1.label })
-        where !taken.contains(c.profile) {
+        var holders: [Int: [String]] = [:]   // profile -> the labels that carry it
+        for c in candidates.sorted(by: { $0.match.score != $1.match.score ? $0.match.score > $1.match.score : $0.label < $1.label }) {
+            if taken.contains(c.profile) {
+                guard let mayShare, holders[c.profile, default: []].allSatisfy({ mayShare($0, c.label) }) else { continue }
+            }
             taken.insert(c.profile)
+            holders[c.profile, default: []].append(c.label)
             out[c.label] = c.match
         }
         guard let team, !close.isEmpty else { return out }
@@ -262,35 +272,60 @@ public struct VoiceProfileStore: Codable, Equatable, Sendable {
     }
 }
 
-/// Which stretches of a recording to take a speaker's voice sample from: their longest turns, away from the
-/// turn edges (where the next speaker may overlap). Pure.
+/// Which stretches of a recording to take a speaker's voice sample from: up to `maxStretches` short ones,
+/// spread over the recording, away from the turn edges (where the next speaker may overlap). `VoiceConsensus`
+/// (its header has the reasons) then joins them. Pure.
 public enum VoiceSampler {
+    /// Longest stretch `DayModeVoiceCheck` cuts a monologue into.
     public static let maxSeconds = 30.0
     public static let minTurnSeconds = 2.5
     public static let minTotalSeconds = 8.0
     static let edge = 0.3
+    public static let stretchSeconds = 10.0
+    public static let maxStretches = 12
+    /// One long turn gives at most this many stretches while other turns can fill the sample.
+    static let perTurn = 2
+    static let comfortableSeconds = 4.0
+
+    /// A long "turn" with hardly a word in it is silence the engine stretched a word over, not speech.
+    static func isMostlySilence(_ s: TranscriptSegments.Segment) -> Bool {
+        let seconds = s.end - s.start
+        return seconds > stretchSeconds && Double(s.text.spokenWordCount) < seconds * 0.5
+    }
 
     /// Speaker -> time ranges (seconds, in recording order). A speaker with less than `minTotalSeconds` of
     /// usable speech is left out: a short sample would be a bad voiceprint.
-    public static func ranges(for segments: [TranscriptSegments.Segment], only speakers: Set<String>? = nil,
-                              maxSeconds: Double = maxSeconds) -> [String: [ClosedRange<Double>]] {
-        var turns: [String: [ClosedRange<Double>]] = [:]
+    public static func ranges(for segments: [TranscriptSegments.Segment], only speakers: Set<String>? = nil)
+        -> [String: [ClosedRange<Double>]] {
+        let shortest = minTurnSeconds - 2 * edge - 1e-9   // 1e-9: a turn of exactly the minimum
+        let shortestRest = 2.5   // what is left of a cut turn: under 2 s the voice engine takes no window from it
+        var first: [String: [ClosedRange<Double>]] = [:], more: [String: [ClosedRange<Double>]] = [:]
         for s in segments {
-            guard let speaker = s.speaker, !speaker.isEmpty, speakers?.contains(speaker) ?? true else { continue }
-            let start = s.start + edge, end = s.end - edge
-            guard end - start >= minTurnSeconds - 2 * edge - 1e-9, start >= 0 else { continue }   // 1e-9: a turn of exactly the minimum
-            turns[speaker, default: []].append(start...end)
+            guard let speaker = s.speaker, !speaker.isEmpty, speakers?.contains(speaker) ?? true,
+                  !isMostlySilence(s) else { continue }
+            var start = s.start + edge, taken = 0
+            let end = s.end - edge
+            guard start >= 0 else { continue }
+            while end - start >= (taken == 0 ? shortest : shortestRest) {
+                let piece = start...min(start + stretchSeconds, end)
+                if taken < perTurn { first[speaker, default: []].append(piece) } else { more[speaker, default: []].append(piece) }
+                taken += 1
+                start = piece.upperBound
+            }
+        }
+        func spread(_ list: [ClosedRange<Double>], _ n: Int) -> [ClosedRange<Double>] {
+            guard list.count > n else { return list }
+            return (0..<max(0, n)).map { list[$0 * list.count / n] }
         }
         var out: [String: [ClosedRange<Double>]] = [:]
-        for (speaker, list) in turns {
-            var total = 0.0, picked: [ClosedRange<Double>] = []
-            for r in list.sorted(by: { ($0.upperBound - $0.lowerBound) > ($1.upperBound - $1.lowerBound) }) {
-                guard total < maxSeconds else { break }
-                let take = min(r.upperBound - r.lowerBound, maxSeconds - total)
-                picked.append(r.lowerBound...(r.lowerBound + take))
-                total += take
+        for (speaker, list) in first {
+            let sorted = list.sorted { $0.lowerBound < $1.lowerBound }
+            let long = sorted.filter { $0.upperBound - $0.lowerBound >= comfortableSeconds }
+            var picked = spread(long.count >= maxStretches ? long : sorted, maxStretches)
+            if picked.count < maxStretches {
+                picked += spread((more[speaker] ?? []).sorted { $0.lowerBound < $1.lowerBound }, maxStretches - picked.count)
             }
-            guard total >= minTotalSeconds else { continue }
+            guard picked.reduce(0.0, { $0 + $1.upperBound - $1.lowerBound }) >= minTotalSeconds else { continue }
             out[speaker] = picked.sorted { $0.lowerBound < $1.lowerBound }
         }
         return out
@@ -301,6 +336,9 @@ public enum VoiceSampler {
 public enum VoiceRecognition {
     public typealias Embed = (_ audio: URL, _ ranges: [String: [ClosedRange<Double>]]) async -> [String: [Float]]
 
+    /// Result key: the labels that sound like more than one person (`VoiceConsensus`). Labels only.
+    public static let severalVoicesKey = "voice_several_people"
+
     static let labelPattern = #"^SPEAKER_\d{1,3}$"#
     static func isLabel(_ s: String) -> Bool { s.range(of: labelPattern, options: .regularExpression) != nil }
 
@@ -308,15 +346,26 @@ public enum VoiceRecognition {
     /// engine result itself (every "speaker" value, segments and words). Returns the result unchanged and no
     /// names when nothing is stored (the engine is then not even asked), nothing matched, or a match would
     /// give two speakers of this recording the same name.
+    /// `together` (a recording transcribed in parts whose speakers were joined by voice,
+    /// `LongRecording.partSpeakersKey`): the labels heard in each part. Two labels that are in no part together
+    /// may then get the same name (one person the join left under two labels); two of one part never do.
     public static func relabel(result: [String: Any], audio: URL, supportDir: URL, model: String,
-                               team: VoiceTeams? = nil,
+                               team: VoiceTeams? = nil, together: [[String]]? = nil,
                                embed: Embed) async -> (result: [String: Any], names: [String: VoiceMatch]) {
         let store = VoiceProfileStore.load(supportDir: supportDir, model: model)
         guard !store.profiles.isEmpty, let timed = TranscriptSegments(whisperXResult: result) else { return (result, [:]) }
         let present = Set(timed.segments.compactMap(\.speaker))
         let ranges = VoiceSampler.ranges(for: timed.segments, only: present.filter(isLabel))
         guard !ranges.isEmpty else { return (result, [:]) }
-        var matches = store.match(speakers: await embed(audio, ranges), team: team)
+        let groups = together.map { $0.map(Set.init) }
+        let mayShare: ((String, String) -> Bool)? = groups.map { groups in
+            { a, b in !groups.contains { $0.contains(a) && $0.contains(b) } }
+        }
+        let samples = await embed(audio, ranges)
+        let several = samples.filter { $0.value.isEmpty }.keys.sorted()   // refused by VoiceConsensus
+        var result = result
+        if !several.isEmpty { result[severalVoicesKey] = several }
+        var matches = store.match(speakers: samples, team: team, mayShare: mayShare)
         matches = matches.filter { m in !present.contains { $0.caseInsensitiveCompare(m.value.name) == .orderedSame } }
         guard !matches.isEmpty else { return (result, [:]) }
         let names = matches.mapValues(\.name)

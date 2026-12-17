@@ -149,6 +149,13 @@ public enum MeetingSchedule {
         return out.isEmpty ? "Meeting" : out
     }
 
+    /// A meeting cancelled by its title only: Outlook (and calendars synced from it) keeps the event as confirmed
+    /// and writes "Canceled: " in front, sometimes after a tag such as "[EXTERNAL]".
+    public static func isCancelledTitle(_ title: String) -> Bool {
+        title.range(of: #"^\s*(\[[^\]]*\]\s*)*(cancell?ed( event)?( with note)?|cancelad[oa]|cancel[·.]?la(t|da)|annul[ée]e?|abgesagt)\s*(:|$)"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Candidates for the local day containing `day`, ordered by start. Disabled -> none.
     public static func candidates(events: [ScheduleEvent], config: ScheduleConfig,
                                   day: Date, timeZone: TimeZone) -> [RecordCandidate] {
@@ -159,7 +166,7 @@ public enum MeetingSchedule {
         var seen = Set<String>()
         var out: [RecordCandidate] = []
         for e in events.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
-            guard !e.isAllDay, e.status == .normal, e.end > e.start,
+            guard !e.isAllDay, e.status == .normal, !isCancelledTitle(e.title), e.end > e.start,
                   e.start >= dayStart, e.start < dayEnd else { continue }
             guard CalendarTrust.isTrusted(selfStatus: e.selfStatus, isOrganiser: e.isOrganiser,
                                           hasAttendees: e.attendeeCount > 0, calendarKind: e.calendarKind)

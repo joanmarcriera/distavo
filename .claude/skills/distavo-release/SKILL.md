@@ -18,6 +18,10 @@ $EDITOR apple/metadata/whats-new/en-GB.txt
 fix it here, not after a failed run. Bullet style, no version header (see the file for current
 tone).
 
+Also add the release's app-tour steps: in `apple/DistavoCore/Sources/DistavoCore/AppTour.swift` append `TourStep`s
+with `since: "<the new MARKETING_VERSION>"` and `inFullTour: false` for what the release adds, each naming the exact
+Settings place (rules in `docs/app-tour.md`). `ops/pre-tag-check.sh` warns when a version has none.
+
 ## Version bump — check reality, not the docs
 
 `apple/project.yml` holds `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`. `docs/release-automation.md`

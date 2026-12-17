@@ -11,16 +11,38 @@ final class RecordingStorageFormatTests: XCTestCase {
     }
 
     func testConfigDefaultsAndDecoding() throws {
-        XCTAssertEqual(RecordingOptions().storageFormat, .full)
-        XCTAssertEqual(Config.recommendedForThisMac(embeddedSupported: true, memoryBytes: 32 << 30).recording.storageFormat,
-                       .full, "never switched on for anyone: opt-in only")
-        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: Data("{}".utf8)).storageFormat, .full)
-        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: Data(#"{"storage_format":"int16"}"#.utf8)).storageFormat, .int16)
+        // 2026-12-06 decision (#6670): 16-bit is the default for everybody; only an explicit pick of Full keeps Float32.
+        XCTAssertEqual(RecordingOptions().storageFormat, .int16)
+        XCTAssertFalse(RecordingOptions().storageFormatChosen)
+        XCTAssertEqual(Config.recommendedForThisMac(embeddedSupported: true, memoryBytes: 32 << 30).recording.storageFormat, .int16)
+        func decode(_ json: String) throws -> RecordingOptions {
+            try JSONDecoder().decode(RecordingOptions.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode("{}").storageFormat, .int16, "a config that never set the key")
+        XCTAssertEqual(try decode(#"{"storage_format":"int16"}"#).storageFormat, .int16)
+        // 1.21-1.23 saved the default ("full") into every config: that is not a choice, so it moves to 16-bit.
+        XCTAssertEqual(try decode(#"{"storage_format":"full"}"#).storageFormat, .int16)
+        // Picking Full in Settings records the choice and keeps Float32.
+        let chosen = try decode(#"{"storage_format":"full","storage_format_chosen":true}"#)
+        XCTAssertEqual(chosen.storageFormat, .full)
+        XCTAssertTrue(chosen.storageFormatChosen)
+        XCTAssertEqual(try decode(#"{"storage_format":"int16","storage_format_chosen":true}"#).storageFormat, .int16)
         // an unknown or wrong-typed value never fails the config
-        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: Data(#"{"storage_format":"flac"}"#.utf8)).storageFormat, .full)
-        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: Data(#"{"storage_format":3}"#.utf8)).storageFormat, .full)
-        let enc = try JSONEncoder().encode(RecordingOptions(storageFormat: .int16))
-        XCTAssertTrue(String(decoding: enc, as: UTF8.self).contains(#""storage_format":"int16""#))
+        XCTAssertEqual(try decode(#"{"storage_format":"flac"}"#).storageFormat, .int16)
+        XCTAssertEqual(try decode(#"{"storage_format":3,"storage_format_chosen":"yes"}"#).storageFormat, .int16)
+        // round trip: the choice survives a save and a load, and the migration is idempotent
+        let enc = try JSONEncoder().encode(RecordingOptions(storageFormat: .full, storageFormatChosen: true))
+        XCTAssertTrue(String(decoding: enc, as: UTF8.self).contains(#""storage_format":"full""#))
+        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: enc).storageFormat, .full)
+        let enc2 = try JSONEncoder().encode(try decode(#"{"storage_format":"full"}"#))
+        XCTAssertEqual(try JSONDecoder().decode(RecordingOptions.self, from: enc2).storageFormat, .int16)
+    }
+
+    func testChoosingAFormatRecordsTheChoice() {
+        var o = RecordingOptions()
+        o.chooseStorageFormat(.full)
+        XCTAssertEqual(o.storageFormat, .full)
+        XCTAssertTrue(o.storageFormatChosen)
     }
 
     /// Writes a 2-second stereo tone with the recorder's writer settings and checks size and round trip.

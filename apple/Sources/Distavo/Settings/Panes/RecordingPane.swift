@@ -59,10 +59,19 @@ struct RecordingPane: View {
             }
         }
 
+        #if EDITION_DIRECT
+        if MeetingCaptureController.isSupported { DayModeSection(model: model) }   // docs/day-mode.md
+        #endif
+        NamesLaterSection(model: model)   // #4020, #4012
         RecordingStorageSection(model: model)   // #6670
+        CompactRecordingsSection(model: model)   // #6670, lossless ALAC
         if MeetingCaptureController.isSupported { MeetingDetectionSection(model: model) }
         if MeetingCaptureController.isSupported { RecordHotkeySection(model: model) }   // #4001
+        if MeetingCaptureController.isSupported { ScheduledRecordingSection(model: model) }   // docs/scheduled-recording.md
         if MeetingCaptureController.isSupported { KeyMomentsSection(model: model) }   // #2950
+        if MeetingCaptureController.isSupported { NewMeetingMarkerSection(model: model) }   // #6668
+        if MeetingCaptureController.isSupported { DayMapSection(model: model) }   // day map
+        if MeetingCaptureController.isSupported { LiveAssistSection(model: model) }   // docs/live-assist.md
 
         Section("Recordings") {
             Stepper("Ignore recordings shorter than \(model.draft.minRecordingSeconds) s",

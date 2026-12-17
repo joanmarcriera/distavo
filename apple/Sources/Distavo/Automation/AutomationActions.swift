@@ -212,6 +212,24 @@ final class AutomationAppDelegate: NSObject, NSApplicationDelegate {
                 guard let controller = AutomationHub.shared.controller else { return }
                 if wanted.contains("settings") { controller.showSettings() }
                 if wanted.contains("queue") { controller.showProcessingQueue() }
+                // `today`: the Today's Meetings window (scheduled recording); events from DISTAVO_TEST_SCHEDULE=<json>.
+                if wanted.contains("today") { controller.showTodaysMeetings() }
+                // `tour` / `whatsnew`: the app tour's full tour and its what's-new window (docs/app-tour.md).
+                // `daymap`: the day map. With DISTAVO_TEST_DAYMAP_LEVELS and DISTAVO_TEST_DAYMAP_TAKE the proposal for that
+                // held-back take (`offerDayMapForTest`); DISTAVO_TEST_DAYMAP_ANSWER=cut presses "Cut and Save" after 5 s.
+                // Without them, the day window of the last cut day.
+                if wanted.contains("daymap") {
+                    if controller.capture.offerDayMapForTest() {
+                        if ProcessInfo.processInfo.environment["DISTAVO_TEST_DAYMAP_ANSWER"] == "cut" {
+                            try? await Task.sleep(nanoseconds: 5_000_000_000)
+                            controller.dayMapRuntime.model.cutAndSave()
+                        }
+                    } else { controller.showDayMap() }
+                }
+                if wanted.contains("tour") { controller.showTour() }
+                if wanted.contains("whatsnew") { controller.showWhatsNew() }
+                // `live`: the Live Assist panel; with DISTAVO_TEST_LIVE_AUDIO=<wav> it is fed from that file (DEBUG only).
+                if wanted.contains("live") { controller.capture.liveAssist.openForTest() }
                 #if !EDITION_APPSTORE
                 if wanted.contains("voices") { controller.showVoices() }
                 #endif

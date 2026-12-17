@@ -11,6 +11,9 @@ import XCTest
 ///
 /// Usage: `TestTemp.root.appendingPathComponent("distavo-x-\(UUID().uuidString)")`.
 enum TestTemp {
+    /// Enough words for a turn of up to 40 s to count as speech (`VoiceSampler.isMostlySilence`).
+    static let talk = String(repeating: " and so on", count: 8)
+
     private static let lock = NSLock()
     private static var current: URL?
     private static var observing = false

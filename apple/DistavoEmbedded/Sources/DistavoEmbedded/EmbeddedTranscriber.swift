@@ -98,6 +98,9 @@ public enum EmbeddedModelStore {
         return url.appendingPathComponent(variant, isDirectory: true)
     }
 
+    /// The Fast (Parakeet) model is on disk: live assist starts only then and never downloads it.
+    public static var isParakeetOnDisk: Bool { AsrModels.modelsExist(at: parakeetDirectory) }
+
     public static func isDownloaded(_ model: EmbeddedModel) -> Bool {
         switch model.engine {
         case .parakeet:

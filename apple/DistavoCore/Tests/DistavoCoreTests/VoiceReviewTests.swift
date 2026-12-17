@@ -6,7 +6,7 @@ final class VoiceReviewTests: XCTestCase {
     func testAfterAMeetingOnlyTheUnnamedWhoSpokeMostAreAsked() {
         typealias S = TranscriptSegments.Segment
         func turns(_ who: String, from: Double, count: Int, each: Double) -> [S] {
-            (0..<count).map { S(start: from + Double($0) * (each + 1), end: from + Double($0) * (each + 1) + each, text: "words here", speaker: who) }
+            (0..<count).map { S(start: from + Double($0) * (each + 1), end: from + Double($0) * (each + 1) + each, text: "words here" + TestTemp.talk, speaker: who) }
         }
         let timed = TranscriptSegments(segments: turns("SPEAKER_00", from: 0, count: 10, each: 20)      // 200 s
             + turns("Anna", from: 300, count: 20, each: 20)                                             // named: never asked

@@ -92,7 +92,7 @@ public enum CalendarMatcher {
         guard recDuration > 0 else { return nil }
         var best: (c: CalendarCandidate, score: Double, startGap: TimeInterval)?
         for c in candidates {
-            guard !c.isAllDay, c.status == .normal,
+            guard !c.isAllDay, c.status == .normal, !MeetingSchedule.isCancelledTitle(c.title),
                   CalendarTitle.displayTitle(c.title) != nil,
                   calendarIDs.isEmpty || calendarIDs.contains(c.calendarID) else { continue }
             let evDuration = c.end.timeIntervalSince(c.start)

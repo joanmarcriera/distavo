@@ -81,8 +81,8 @@ public enum DroppedFileSheet {
 
     /// The participants text in the shape `SpeakerSuggestions.role(in:)`, `others(in:)` and
     /// `SpeakerHints.suggestedCount` read back: "<owner> (me): <role>. Other participants: <list>". "Me" or empty
-    /// owner -> "The note owner". (The recorder sheet writes "(Alex, me)" for a named owner, which `role(in:)`
-    /// does not match: see the lane report; this keeps the "(me)" form so a dropped file's sheet round-trips.)
+    /// owner -> "The note owner". (The recorder sheet writes "(Alex, me)" for a named owner; `role(in:)` reads both forms,
+    /// so a line in either shape round-trips.)
     public static func participantsLine(owner: String, role: String, inPerson: Bool, others: String) -> String? {
         var parts: [String] = []
         let r = role.trimmingCharacters(in: .whitespacesAndNewlines)

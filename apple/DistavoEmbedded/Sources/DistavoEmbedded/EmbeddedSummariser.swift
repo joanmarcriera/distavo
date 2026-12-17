@@ -266,7 +266,14 @@ public enum EmbeddedSummariser {
                     throw EmbeddedSummariserError.failed(
                         "the on-device model doesn't support this recording's language")
                 case .assetsUnavailable:
-                    throw EmbeddedSummariserError.modelNotReady
+                    // Apple's model went away mid-run (still downloading, or Apple Intelligence switched off):
+                    // the recording must defer, never fail for good (#7048). It was a bare `modelNotReady`,
+                    // which the pipeline treats as any other failure.
+                    throw RetryableDependencyError(EmbeddedSummariserError.modelNotReady.errorDescription
+                                                   ?? "Apple Intelligence is still downloading its model.")
+                case .rateLimited, .concurrentRequests:
+                    // The system is busy with other requests: asking again later works (#7048).
+                    throw RetryableDependencyError("The on-device model is busy with other requests. Distavo will try again shortly.")
                 default:
                     throw EmbeddedSummariserError.failed(
                         error.errorDescription ?? "\(error)")

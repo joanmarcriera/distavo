@@ -42,16 +42,77 @@ final class MeetingCaptureController: ObservableObject {
         /// recorder is closed cleanly, the typed notes and people are saved, and the take is finalised at the
         /// next launch (finalising needs time a quitting process does not have).
         case quitting
+        /// Day mode saved a session (`DaySessionCutter`): nobody is asked anything and nothing is announced.
+        case daySession
+        /// The recorder could not write to the disk for several seconds in a row (`RecordingWriteMonitor`, #7048).
+        /// Nobody is asked anything (saving a sidecar may fail too); what was written is kept and processed.
+        case storage
+    }
+
+    #if EDITION_DIRECT
+    // Day mode ("record the day", docs/day-mode.md). Direct edition only; nil = an ordinary recording.
+    private var dayCutter: DaySessionCutter?
+    private var dayStartedAt: Date?
+    private var dayTake = 0
+    /// "day · 2 sessions" while day mode runs, for the menu; nil otherwise.
+    @Published private(set) var dayModeLabel: String?
+    #endif
+    /// A day recording is running (always false outside the Direct edition).
+    var isDayMode: Bool {   // not private: `MeetingCaptureController+NewMeeting.swift`
+        #if EDITION_DIRECT
+        return dayCutter != nil
+        #else
+        return false
+        #endif
     }
 
     /// A start is between its first check and the recorder running (a permission prompt may be open).
     private var isStarting = false
     /// The "Who was in this meeting?" window of the previous recording is open.
-    private var stopQuestionOpen = false
+    var stopQuestionOpen = false   // not private: set by `MeetingCaptureController+DayMap.swift` while it cuts the take
+    /// The held-back take is being cut into its meetings (`finishAsTwo`): no window is open, but a new recording
+    /// must wait (it says "Still saving the last recording", not that a question is open).
+    var cuttingParts = false   // not private: set by `MeetingCaptureController+DayMap.swift`
+
+    /// The day map's window and the take it holds back (`MeetingCaptureController+DayMap.swift`); idle with `recording.day_map` off.
+    let dayMapHold = DayMapHold()
+
+    /// "Ask Me Later" (`AskLaterPolicy`, `recording.ask_later`) hooks, set by the watcher: a recording ended (so
+    /// an entry waiting for "my next call" is due), and an entry was written (so the one timer is re-armed).
+    /// Both stay nil-safe no-ops while the option is off.
+    var onRecordingEnded: (() -> Void)?
+    var onAskLaterSaved: (() -> Void)?
+    /// Somebody is in the middle of a call or a question: a reminder must wait (never counted) so it never lands
+    /// in the next call, and a modal form is not opened over a running recorder.
+    var ownerBusy: Bool { recordingBusy || formOpen }
+    /// A call is being recorded (or about to be).
+    var recordingBusy: Bool { isRecording || isStarting }
+    /// When the running recording started (nil when none): the schedule compares it to be sure the recording is still
+    /// the one it started (docs/scheduled-recording.md).
+    var recordingStartedAt: Date? { isRecording ? startedAt : nil }
+    /// The schedule started the recording that is running now (its own start, never one made by hand).
+    /// Remembers which call apps already hold the microphone, so the previous meeting's call cannot stop this one.
+    func markStartedBySchedule() {
+        guard isRecording else { return }
+        startedBySchedule = true
+        scheduledCallSignal = ScheduledCallSignal(capturingAtStart: MeetingDetectionController.capturingBundleIDs(),
+                                                  config: configProvider().meetingDetection)
+    }
+    /// A speakers question is open, or is about to be (between Stop and the question the calendar is looked up).
+    var formOpen: Bool { stopQuestionOpen || stopInFlight }
+    private var stopInFlight = false
+
+    /// What the owner did with the speakers question.
+    struct SpeakersAnswer {
+        var inPerson = false
+        /// "Ask Me Later" was pressed with this delay (only when the question offered it).
+        var later: AskLaterChoice?
+    }
 
     /// Quit while recording: stop through the normal path so the take, the typed notes and the typed people
     /// are saved, instead of leaving a `.part` for crash recovery.
     func stopForQuit() {
+        cancelDayMapCutForQuit()   // a day-map cut in progress stops copying; the take stays whole and is recovered at the next launch
         guard isRecording else { return }
         log("Distavo is quitting while recording - stopping the recording first")
         stop(reason: .quitting)
@@ -63,29 +124,51 @@ final class MeetingCaptureController: ObservableObject {
         return true
     }
 
-    private let folderProvider: () -> URL
-    private let configProvider: () -> Config
-    private let notify: (String, String) -> Void
-    private let log: (String) -> Void
+    let folderProvider: () -> URL   // not private: read by `MeetingCaptureController+DayMap.swift`
+    // Not private: read by `MeetingCaptureController+NewMeeting.swift`.
+    let configProvider: () -> Config
+    let notify: (String, String) -> Void
+    let log: (String) -> Void
     /// Posts the actionable "silence" notification (Stop / Keep recording).
     private let suggestSilence: (String, String) -> Void
     /// Removes that notification (sound resumed, Keep, or any stop).
     private let clearSilenceNotification: () -> Void
+    /// Posts the "your microphone is silent" notification with the buttons of a `MicNoticePlan`; nil = a plain
+    /// notification without buttons. `clearMicNotification` withdraws it (the recording ended, sound returned, Ignore).
+    private let notifyMicSilent: ((String, String, MicNoticePlan, String) -> Void)?
+    private let clearMicNotification: () -> Void
 
     /// Typed notes for the current recording (Vikunja #2949; see QuickNotes.swift).
     let quickNotes = QuickNotesModel()
     /// Key-moment markers for the current recording (Vikunja #2950; see KeyMoments.swift).
     let keyMoments = KeyMomentsModel()
+    /// Live assist (docs/live-assist.md): `begin` after the recorder starts, `end` on every stop path.
+    /// `quickNotePoints`: the "[ ]" points typed so far in Quick Notes (the reader the note uses too);
+    /// `onPointsHeard`: ticks them in the Quick Notes panel (never in the Live Assist panel, which screen sharing shows).
+    private(set) lazy var liveAssist = LiveAssistController(
+        configProvider: configProvider, notify: notify, log: log,
+        quickNotePoints: { [weak self] in PointsToCover.parse(self?.quickNotes.pad) },
+        onPointsHeard: { [weak self] keys in self?.quickNotes.setHeardPoints(keys) })
 
     private var silenceMonitor: SilenceMonitor?
     /// "Was this two meetings?" (`TwoMeetingsSplit`): fed the same once-a-second levels as the silence monitor,
     /// read once at Stop and only with `recording.ask_two_meetings` on; reset per recording.
-    private var twoMeetings = TwoMeetingsDetector(now: 0)
+    private(set) var twoMeetings = TwoMeetingsDetector(now: 0)   // read by `+NewMeeting`
+    /// "Mark New Meeting" (`NewMeetingMarks`, `recording.new_meeting_marker`): the marks of this recording and the
+    /// number set, for the menu. Everything that uses them is in `MeetingCaptureController+NewMeeting.swift`.
+    let newMeetingMarks = NewMeetingMarkModel()
+    @Published private(set) var newMeetingMarkCount = 0
+    func syncNewMeetingMarkCount() { newMeetingMarkCount = newMeetingMarks.count }
     /// Call-end stop (#4007): fed once a second only while `CallEndStop.isArmed`; reset per recording.
     private var callEndPolicy = CallEndStop.policy()
+    /// Scheduled recording: the schedule started THIS recording (set by `markStartedBySchedule` after its start
+    /// succeeded, reset in `start()` so a later recording started by hand never inherits it). With
+    /// `schedule.stop_behaviour` = when_call_ends it arms the call-end stop below for this recording only.
+    private var startedBySchedule = false
+    private var scheduledCallSignal: ScheduledCallSignal?
     /// Longest-recording cap (8 h by default); fed the monotonic elapsed time once a second, reset per recording.
     private var durationCap = RecordingDurationCap()
-    private var capStartUptime: TimeInterval = 0
+    private(set) var capStartUptime: TimeInterval = 0   // read by `+NewMeeting`
     private var recorder: Any?  // MeetingRecorder (stored as Any: availability)
     private var timer: Timer?
     private var startedAt: Date?
@@ -95,6 +178,17 @@ final class MeetingCaptureController: ObservableObject {
     private var micLevelCheck = MicLevelCheck()   // #3930
     /// Input fallback (#4039); nil when `recording.mic_auto_switch` is off or there is nothing to switch to.
     private var micFallback: MicFallback?
+    /// The input the take started on and the one it is on now, set only when a fallback switch happened (#4039);
+    /// `markRecorderTakes` writes it beside the saved take for the note's footer. Reset at each start.
+    /// `manual`: any of the switches was the owner's own choice ("Switch Input…", #3930).
+    private var micSwitched: (first: String, current: String, manual: Bool)?
+    /// Names the recording that is running, set at each start and cleared when it ends. A button on a "your microphone
+    /// is silent" notification carries it, so a click left over from an earlier recording never acts on this one.
+    private var recordingToken: String?
+    /// The "your microphone is silent" notification is on screen (so it can be withdrawn when sound returns).
+    private var micNoticeShown = false
+    /// The "Switch Input…" chooser while it is open (a second click brings it forward); closed when the recording ends.
+    private var micChooser: MicChooserPanel?
     /// Set once every input stayed silent: keeps the menu label up (notifications can be off or hidden).
     private var allInputsSilent = false
     /// Name of the input being recorded, shown in the menu while recording (#4039).
@@ -111,9 +205,13 @@ final class MeetingCaptureController: ObservableObject {
          notify: @escaping (String, String) -> Void,
          log: @escaping (String) -> Void,
          suggestSilence: @escaping (String, String) -> Void = { _, _ in },
-         clearSilenceNotification: @escaping () -> Void = {}) {
+         clearSilenceNotification: @escaping () -> Void = {},
+         notifyMicSilent: ((String, String, MicNoticePlan, String) -> Void)? = nil,
+         clearMicNotification: @escaping () -> Void = {}) {
         self.suggestSilence = suggestSilence
         self.clearSilenceNotification = clearSilenceNotification
+        self.notifyMicSilent = notifyMicSilent
+        self.clearMicNotification = clearMicNotification
         self.folderProvider = folderProvider
         self.configProvider = configProvider
         self.notify = notify
@@ -152,8 +250,10 @@ final class MeetingCaptureController: ObservableObject {
 
     /// Automation entry (App Intents / `distavo://record/start`): start if idle.
     /// Returns whether a recording is now running.
-    func startRecording() async -> Bool {
-        if !isRecording { await start() }
+    /// `automatic`: the schedule starts it with nobody asking (the reminder's Record button and the menu line are
+    /// the owner's own start and pass false). Only an automatic start may have its refusal notice throttled.
+    func startRecording(automatic: Bool = false) async -> Bool {
+        if !isRecording { await start(automatic: automatic) }
         return isRecording
     }
 
@@ -183,6 +283,10 @@ final class MeetingCaptureController: ObservableObject {
     /// "Quick Notes…" menu item: open the floating notes panel (recording only).
     func showQuickNotes() { quickNotes.showPanel() }
 
+    /// "Live Assist…" menu item (docs/live-assist.md), shown while recording with live assist switched on.
+    func showLiveAssist() { liveAssist.showPanel() }
+    var liveAssistEnabled: Bool { configProvider().liveAssist.enabled }
+
     private let recordHotkey = RecordHotkeyModel()
 
     /// Register (or release) the global record start/stop shortcut from Settings (#4001). Called at
@@ -210,6 +314,7 @@ final class MeetingCaptureController: ObservableObject {
     /// Settings changed: re-register (or release) the hotkey of a running recording.
     func applyKeyMomentHotkeyConfig() {
         applyRecordHotkeyConfig()   // #4001: the record shortcut (and its clash check) follows the same changes
+        applyNewMeetingMarkerConfig()   // #6668: the new-meeting marker and its shortcut, the same way
         guard isRecording else { return }
         let cfg = configProvider().recording
         if let problem = keyMoments.updateHotkey(cfg.bookmarkHotkeyEnabled ? cfg.bookmarkHotkey : nil) {
@@ -247,19 +352,39 @@ final class MeetingCaptureController: ObservableObject {
         timer = nil
         endSilenceTracking()
         let name = recorder.discard()
+        liveAssist.end(discard: true)
         self.recorder = nil
         isRecording = false
         quickNotes.endAndDelete()
         keyMoments.endAndDelete()
+        endNewMeetingMarks()
         log("Meeting recording deleted on request: \(name ?? "?") (\(elapsedLabel))")
+        #if EDITION_DIRECT
+        if dayCutter != nil {
+            // "Stop and delete" during a day recording deletes the running session and ends the day.
+            if let name { removeDaySidecar(fileName: name) }
+            finishDay(note: "The session that was running was deleted.")
+            return
+        }
+        #endif
         notify("Recording deleted", "Nothing was saved or transcribed.")
     }
 
-    private func start() async {
+    private func start(automatic: Bool = false) async {
         // One start at a time: a second click while the microphone prompt is open once started a second
         // recorder whose tap and timer were never released.
         guard Self.isSupported, !isRecording, !isStarting else { return }
+        if dayMapHold.cutting {   // the day map's own flag: `stopQuestionOpen` belongs to whichever stop is finishing
+            notify("Still saving the last recording",
+                   "Distavo is cutting it into its meetings. Start recording again in a moment.")
+            return
+        }
         guard !stopQuestionOpen else {
+            if cuttingParts {   // no window is open: the take is being cut into its meetings
+                notify("Still saving the last recording",
+                       "Distavo is cutting it into its meetings. Start recording again in a moment.")
+                return
+            }
             // Its once-a-second checks (silence, call end, the limit) could not run behind that window.
             notify("Answer the question about the last recording first",
                    "The “Who was in this meeting?” window is still open. Save or skip it, then start recording.")
@@ -267,12 +392,26 @@ final class MeetingCaptureController: ObservableObject {
         }
         isStarting = true
         defer { isStarting = false }
+        guard await storageAllowsStart(automatic: automatic) else { return }
         guard runPreflightIfNeeded() else { return }
         guard await ensureMicrophoneAccess() else { return }
         guard #available(macOS 14.4, *), !isRecording else { return }
+        // An open day-map window: its take is saved as one, quietly. Only now, when this start is no longer
+        // refused by storage, the preflight or the microphone: a refused start must not cost the owner the map.
+        resolveDayMapForNewRecording()
+        guard !dayMapHold.cutting else { return }
 
         let recorder = MeetingRecorder()
         recorder.storageFormat = configProvider().recording.storageFormat   // #6670
+        recorder.onFinalizeFailed = { [weak self] part in
+            // The "saved" line was written before the take was published; this corrects it (#7048).
+            DispatchQueue.main.async {
+                self?.log("Recording NOT published: the take is still at \(part.path) (finalising failed; Distavo recovers it at the next launch)")
+                self?.notify("Recording could not be finished",
+                             "The recording is still at \(part.lastPathComponent) in the recordings folder (is the disk or drive still there?). "
+                             + "Distavo will pick it up again at the next launch.")
+            }
+        }
         do {
             // Creating the tap fires the System Audio Recording prompt on
             // first use (macOS shows a purple indicator while recording).
@@ -305,25 +444,46 @@ final class MeetingCaptureController: ObservableObject {
         warnedSilentSystemAudio = false
         allInputsSilent = false
         micFallback = nil
+        micSwitched = nil
+        recordingToken = UUID().uuidString
+        micNoticeShown = false
+        clearMicNotification()   // a warning left over from the previous recording
         if #available(macOS 14.4, *), let rec = recorder as? MeetingRecorder {
             liveInputName = rec.inputName
-            if configProvider().recording.micAutoSwitch {
+            // Not in day mode: a quiet room between sessions is not a broken microphone.
+            if configProvider().recording.micAutoSwitch, !isDayMode {
                 let ring = MicCandidates.ordered(devices: AudioInputDevices.inputs(), defaultID: rec.inputUID).map(\.id)
+                // Denied or restricted microphone permission: no switching (the policy is finished from the start).
+                let permission: MicDiagnosis.Permission
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: permission = .granted
+                case .notDetermined: permission = .undetermined
+                case .restricted: permission = .restricted
+                default: permission = .denied
+                }
                 // Only when the device we started on leads the ring (it may have been filtered out as virtual).
-                if ring.first == rec.inputUID { micFallback = MicFallback(ring: ring) }
+                if ring.first == rec.inputUID { micFallback = MicFallback(ring: ring, permission: permission) }
             }
-            log("Recording input: \(rec.inputName ?? "?")")
+            log("Recording input: \(RecordingInput.sanitisedName(rec.inputName ?? "?"))")
         }
         startLevelCheck = StartLevelCheck()
-        micLevelCheck = MicLevelCheck(window: configProvider().micSilenceWarningSeconds)   // 0 = off (#3930)
-        silenceMonitor = SilenceMonitor(policy: SilencePolicy(config: configProvider()),
+        // Day mode asks and warns about nothing: silence is what it expects between sessions.
+        micLevelCheck = MicLevelCheck(window: isDayMode ? 0 : configProvider().micSilenceWarningSeconds)   // 0 = off (#3930)
+        silenceMonitor = SilenceMonitor(policy: isDayMode ? SilencePolicy() : SilencePolicy(config: configProvider()),
                                         now: ProcessInfo.processInfo.systemUptime)
+        #if EDITION_DIRECT
+        beginDayTake(recorder: recorder)
+        #endif
         silenceNotice = nil
         twoMeetings = TwoMeetingsDetector(now: ProcessInfo.processInfo.systemUptime)
         callEndPolicy = CallEndStop.policy()
+        startedBySchedule = false
+        scheduledCallSignal = nil
         durationCap = RecordingDurationCap(hours: configProvider().recording.maxDurationHours)
         capStartUptime = ProcessInfo.processInfo.systemUptime
+        beginNewMeetingMarks()   // `recording.new_meeting_marker`; nothing at all with it off
         log("Meeting recording started → \(recorder.fileURL?.lastPathComponent ?? "?")")
+        liveAssist.begin(recorder: recorder, isDayMode: isDayMode)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             // A Timer fires from the main run loop, so run the tick in place
             // (not as a main-queue job): if it ends in a modal dialog (manual
@@ -353,6 +513,11 @@ final class MeetingCaptureController: ObservableObject {
     }
 
     private func endSilenceTracking() {
+        recordingToken = nil
+        micNoticeShown = false
+        clearMicNotification()
+        micChooser?.dismissWithoutAnswer()
+        micChooser = nil
         micFallback = nil
         allInputsSilent = false
         liveInputName = nil
@@ -363,6 +528,21 @@ final class MeetingCaptureController: ObservableObject {
 
     private func stop(reason: StopReason) {
         guard #available(macOS 14.4, *), let recorder = recorder as? MeetingRecorder else { return }
+        var daySession = false
+        if case .daySession = reason { daySession = true }
+        #if EDITION_DIRECT
+        if dayCutter != nil, !daySession {
+            if case .quitting = reason {
+                // The take is closed like any other at Quit (finalised at the next launch, still a day session
+                // through its sidecar); the day itself does not continue after a relaunch.
+                clearDay()
+            } else {
+                // Stop from the menu, the shortcut or a link: the day ends here.
+                endDay()
+                return
+            }
+        }
+        #endif
         timer?.invalidate()
         timer = nil
         endSilenceTracking()
@@ -380,7 +560,23 @@ final class MeetingCaptureController: ObservableObject {
         // answering Skip: no speakers sidecar, no language override.
         var quitting = false
         if case .quitting = reason { quitting = true }
-        let ask = config.askSpeakersOnStop && silenceMinutes == nil && capHours == nil && !quitting
+        // A call ended: whoever chose "after my next call" is due. Before this stop's own question, so the entry
+        // that question may write is not due at once. Only a call somebody ended counts (`countsAsNextCall`): not
+        // a silence or length-cap stop (nobody was there), a day session or a quit.
+        let stopKind: AskLaterPolicy.StopKind
+        switch reason {
+        case .manual: stopKind = .manual
+        case .callEnded: stopKind = .callEnded
+        case .silence: stopKind = .silence
+        case .durationCap: stopKind = .durationCap
+        case .quitting: stopKind = .quitting
+        case .daySession: stopKind = .daySession
+        case .storage: stopKind = .silence   // nobody ended a call
+        }
+        var storage = false
+        if case .storage = reason { storage = true }
+        storageStopNoticeGiven = storage
+        let ask = config.askSpeakersOnStop && silenceMinutes == nil && capHours == nil && !quitting && !daySession && !storage
         // Hold the take back as a `.part` while we ask about the speakers, so
         // the answer is on disk before the scanner can see the recording.
         let recStart = recorder.startedAt ?? startedAt ?? Date()
@@ -390,30 +586,43 @@ final class MeetingCaptureController: ObservableObject {
         let wantsCalendar = !quitting && CalendarRecordingStep.wantsLookup(config: config)
         // "Was this two meetings?" (`TwoMeetingsSplit`): only with the option on, and only when somebody is at
         // the Mac to answer (never after a silence stop, the length limit or a quit). nil = nothing changes.
-        let splitOffer = config.recording.askTwoMeetings && silenceMinutes == nil && capHours == nil && !quitting
-            ? twoMeetings.suggestion() : nil
+        // Never when a plan from the owner's marks will cut the take: they already said where (`NewMeetingMarks`).
+        let marksPlan = newMeetingStopPlan(quitting: quitting, storage: storage)   // nil = no mark used
+        // The day map (`recording.day_map`) replaces "Was this two meetings?" for a long take it can cut. With the
+        // option off `dayMapOffer` returns at once: nothing runs, nothing is logged, the stop path is as it was.
+        let dayMap = dayMapOffer(config: config, stop: stopKind, hasMarksPlan: marksPlan != nil)
+        let splitOffer = config.recording.askTwoMeetings && silenceMinutes == nil && capHours == nil && !quitting && !daySession && !storage
+            && marksPlan == nil && dayMap == nil ? twoMeetings.suggestion() : nil
         // Quitting: the take stays a `.part`. Finalising runs in the background and the process is about to
         // exit, so it is left to start-up recovery (which also restores the people typed in Quick Notes).
-        let outcome = recorder.stop(deferFinalize: ask || wantsCalendar || quitting || splitOffer != nil)
+        liveAssist.end(discard: quitting || daySession)   // every stop reason passes here
+        let outcome = recorder.stop(deferFinalize: ask || wantsCalendar || quitting || splitOffer != nil || marksPlan != nil || dayMap != nil)
         self.recorder = nil
         isRecording = false
+        endNewMeetingMarks()   // the plan above was taken first
         quickNotes.end()   // keeps the sidecar, closes the panel
         // Read now: a recording started while the calendar lookup below runs would clear it.
         let typedPeople = quickNotes.lastPeople
         keyMoments.end()   // keeps the sidecar, releases the hotkey
 
         guard let outcome else { return }
+        // Only a stop that produced a recording is a call that ended. Still before this stop's own question
+        // (`finishStop` below), so an entry that question writes is not due at once.
+        if AskLaterPolicy.countsAsNextCall(stopKind) { onRecordingEnded?() }
         guard wantsCalendar else {
             finishStop(recorder: recorder, outcome: outcome, config: config, silenceMinutes: silenceMinutes,
                        capHours: capHours, ask: ask, recStart: recStart, calendarMatch: nil,
-                       heldForCalendar: splitOffer != nil, typedPeople: typedPeople, split: splitOffer)
+                       heldForCalendar: splitOffer != nil || marksPlan != nil || dayMap != nil, typedPeople: typedPeople, split: splitOffer,
+                       marksPlan: marksPlan, quiet: daySession, dayMap: dayMap)
             return
         }
+        stopInFlight = true   // the calendar lookup: the stop question is coming, a reminder must not open a form first
         Task { @MainActor [weak self] in
             let match = await CalendarRecordingStep.lookup(start: recStart, config: config)
+            self?.stopInFlight = false
             self?.finishStop(recorder: recorder, outcome: outcome, config: config, silenceMinutes: silenceMinutes,
                              capHours: capHours, ask: ask, recStart: recStart, calendarMatch: match, heldForCalendar: true,
-                             typedPeople: typedPeople, split: splitOffer)
+                             typedPeople: typedPeople, split: splitOffer, marksPlan: marksPlan, quiet: daySession, dayMap: dayMap)
         }
     }
 
@@ -424,13 +633,28 @@ final class MeetingCaptureController: ObservableObject {
     private func finishStop(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, config: Config,
                             silenceMinutes: Int?, capHours: Int? = nil, ask: Bool, recStart: Date,
                             calendarMatch: CalendarMatch?, heldForCalendar: Bool, typedPeople: String = "",
-                            split: TwoMeetingsSplit.Suggestion? = nil) {
+                            split: TwoMeetingsSplit.Suggestion? = nil, marksPlan: SplitPlan? = nil, quiet: Bool = false,
+                            dayMap: DayMap.Map? = nil) {
+        // The day map comes before the calendar step: a day is not one event, so nothing is renamed to it. A match
+        // is applied only if the owner saves the take as one (`MeetingCaptureController+DayMap.swift`).
+        if let dayMap {
+            offerDayMap(dayMap, recorder: recorder, outcome: outcome, config: config, ask: ask, recStart: recStart,
+                        calendarMatch: calendarMatch, typedPeople: typedPeople)
+            return
+        }
         // #2946: the sidecars move (and the file is renamed) while the take is still a `.part`.
         var savedURL = outcome.url
         if let calendarMatch {
             savedURL = CalendarRecordingStep.apply(
                 calendarMatch, recording: outcome.url, start: recStart, config: config,
                 recordingsDir: folderProvider(), log: log)
+        }
+        // The owner marked where the next meeting began (`NewMeetingMarks`): no question, the marks are the answer.
+        if let marksPlan {
+            finishAsTwo(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config, ask: ask,
+                        recStart: recStart, calendarMatch: calendarMatch, typedPeople: typedPeople, plan: marksPlan,
+                        silenceMinutes: silenceMinutes, capHours: capHours)
+            return
         }
         // Raised before the question, not after it: while the modal is up there is no recorder, and a new
         // recording started by the shortcut would have its once-a-second checks stalled behind it.
@@ -439,12 +663,12 @@ final class MeetingCaptureController: ObservableObject {
         if split != nil { stopQuestionOpen = false }
         if let split, asTwo {
             finishAsTwo(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config, ask: ask,
-                        recStart: recStart, calendarMatch: calendarMatch, typedPeople: typedPeople, split: split)
+                        recStart: recStart, calendarMatch: calendarMatch, typedPeople: typedPeople, plan: split.plan)
             return
         }
         finishSaved(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config,
                     silenceMinutes: silenceMinutes, capHours: capHours, ask: ask, calendarMatch: calendarMatch,
-                    heldForCalendar: heldForCalendar, typedPeople: typedPeople)
+                    heldForCalendar: heldForCalendar, typedPeople: typedPeople, quiet: quiet, recStart: recStart)
     }
 
     /// The "no system audio" notice is a problem for a call but not for an in-person meeting
@@ -463,15 +687,31 @@ final class MeetingCaptureController: ObservableObject {
 
     /// The take is saved as ONE recording under `savedURL`: the notifications and the speakers window.
     @available(macOS 14.4, *)
-    private func finishSaved(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, savedURL: URL, config: Config,
+    // Not private: also called by `MeetingCaptureController+DayMap.swift`.
+    func finishSaved(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, savedURL: URL, config: Config,
                              silenceMinutes: Int?, capHours: Int?, ask: Bool,
-                             calendarMatch: CalendarMatch?, heldForCalendar: Bool, typedPeople: String) {
+                             calendarMatch: CalendarMatch?, heldForCalendar: Bool, typedPeople: String,
+                             quiet: Bool = false, recStart: Date? = nil) {
+        writeInputSidecar(for: savedURL, config: config)   // before the file reaches the pipeline (#4039)
         if heldForCalendar && !ask { recorder.finalizeDeferred(as: savedURL) }
+        // The recorder's own take is never offered the dropped-file question (`notes.ask_participants_for_dropped_files`),
+        // even when a calendar match renamed it.
+        markRecorderTakes([savedURL], config: config)
+        if quiet {
+            // A day-mode session: saved like any take, with no notification and no question.
+            log("Session saved: \(savedURL.lastPathComponent)")
+            keepTypedPeople(typedPeople, for: savedURL, config: config)
+            return
+        }
         log("Meeting recording saved: \(savedURL.lastPathComponent) (\(elapsedLabel))")
         func noSystemAudioNotice() {
             self.noSystemAudioNotice(stoppedBySilence: silenceMinutes != nil, microphoneHeard: outcome.microphoneHeard)
         }
-        if let capHours {
+        if storageStopNoticeGiven {
+            // The notice was posted when the recording stopped; a second "saved" one would only repeat it.
+            storageStopNoticeGiven = false
+            log("Meeting recording saved after a write failure: \(savedURL.lastPathComponent) (\(elapsedLabel))")
+        } else if let capHours {
             // The cap message wins: it is the one thing the user must know (the meeting may still be going).
             let text = RecordingDurationCap.stoppedText(hours: capHours, fileName: savedURL.lastPathComponent)
             notify(text.title, text.body)
@@ -515,11 +755,16 @@ final class MeetingCaptureController: ObservableObject {
             let detection = startLanguageDetection(partURL: savedURL.appendingPathExtension("part"))
             stopQuestionOpen = true
             defer { stopQuestionOpen = false }
-            let inPerson = askSpeakers(for: savedURL, config: config, detection: detection,
+            let answer = askSpeakersAnswer(for: savedURL, config: config, detection: detection,
                         typedOthers: typedPeople,
                         prefillOthers: config.calendar.attendeesAsParticipants
                             ? (calendarMatch?.attendees ?? []).joined(separator: ", ") : "",
-                        systemAudioHeard: outcome.systemAudioHeard)
+                        systemAudioHeard: outcome.systemAudioHeard,
+                        allowLater: config.recording.askLater)
+            let inPerson = answer.inPerson
+            // "Ask Me Later": handled like Skip (the take is finalised below and processed without names); the
+            // sidecar below brings the question back.
+            if let later = answer.later { scheduleAskLater(url: savedURL, choice: later, meetingStart: recStart, config: config) }
             if !outcome.systemAudioHeard {
                 if inPerson {
                     notify("Meeting recording saved", "\(savedURL.lastPathComponent) — in person, microphone only. Distavo will transcribe it shortly.")
@@ -556,79 +801,111 @@ final class MeetingCaptureController: ObservableObject {
         return yes
     }
 
-    /// "Split in Two": the held-back take is cut at the gap (off the main thread: it is copied once), what
-    /// was typed and marked goes to the half its time falls in, and the speakers question is asked once per
-    /// half, so each gets its own `.speakers.json` and `.language.json`. The second half is named by its own
-    /// start time. If the cut fails nothing has changed and the take is saved as one, as if "Keep as One".
+    /// The held-back take is cut at every cut of `plan` (off the main thread: each cut copies what it moves), what
+    /// was typed and marked goes to the part its time falls in, and the speakers question is asked once per part,
+    /// so each gets its own `.speakers.json` and `.language.json`. A part is named by its own start time. If the
+    /// first cut fails nothing has changed and the take is saved as one, as if "Keep as One"; if a later cut fails
+    /// the cuts already made stay (each is lossless: `SplitPlan.cutParts`) and the rest of the take stays whole in
+    /// the first part. One plan for the quiet-gap question (one cut) and for the owner's marks (`NewMeetingMarks`).
     @available(macOS 14.4, *)
     private func finishAsTwo(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, savedURL: URL, config: Config,
                              ask: Bool, recStart: Date, calendarMatch: CalendarMatch?, typedPeople: String,
-                             split: TwoMeetingsSplit.Suggestion) {
+                             plan: SplitPlan, silenceMinutes: Int? = nil, capHours: Int? = nil) {
         let fm = FileManager.default
-        let cut = split.cut
         let part = savedURL.appendingPathExtension("part")
         let folder = savedURL.deletingLastPathComponent()
-        let secondStart = recStart.addingTimeInterval(cut.second.lowerBound)
-        // A free name at the second meeting's own start (a second later if that one is taken).
-        let secondURL = (0..<5).lazy
-            .map { folder.appendingPathComponent(MeetingRecorder.fileName(for: secondStart.addingTimeInterval(Double($0)))) }
-            .first { !fm.fileExists(atPath: $0.path) && !fm.fileExists(atPath: $0.appendingPathExtension("part").path) }
-        // No new recording until both halves are asked about and handed over (same guard as the speakers window).
+        // A free name at each part's own start (a second later if that one is taken, never one another part takes).
+        var taken = Set<String>()
+        var secondURLs: [URL] = []
+        for cut in plan.cuts {
+            let start = recStart.addingTimeInterval(cut)
+            let free = (0..<5).lazy
+                .map { folder.appendingPathComponent(MeetingRecorder.fileName(for: start.addingTimeInterval(Double($0)))) }
+                .first { !fm.fileExists(atPath: $0.path) && !fm.fileExists(atPath: $0.appendingPathExtension("part").path)
+                    && !taken.contains($0.lastPathComponent) }
+            guard let free else { break }
+            taken.insert(free.lastPathComponent)
+            secondURLs.append(free)
+        }
+        let namesFound = secondURLs.count == plan.cuts.count
+        // No new recording until every part is asked about and handed over (same guard as the speakers window).
         stopQuestionOpen = true
+        cuttingParts = true
         Task { @MainActor [weak self] in
-            var failure = "no free file name for the second half"
-            var done = false
-            if let secondURL {
-                let secondPart = secondURL.appendingPathExtension("part")
-                let error = await Task.detached(priority: .userInitiated) { () -> String? in
-                    do { try TwoMeetingsSplit.splitPart(part: part, cut: cut, secondPart: secondPart); return nil }
-                    catch { return error.localizedDescription }
+            var failure = "no free file name for a part"
+            var made = 0
+            var noRoom = false
+            if namesFound {
+                let secondParts = secondURLs.map { $0.appendingPathExtension("part") }
+                // Cutting writes about the take's size again before the head replaces it: look first (an unreadable
+                // volume tries the cut, as at the start of a recording).
+                let result = await Task.detached(priority: .userInitiated) { () -> (done: Int, error: Error?, noRoom: Bool, megabytes: [Int]) in
+                    let bytes = Int64(DistavoState.fileSize(part) ?? 0)
+                    let free = RecordingStorage.freeBytes(at: folder)
+                    guard SplitPlan.hasRoomToCut(partBytes: bytes, freeBytes: free) else {
+                        return (0, nil, true, [Int(SplitPlan.roomNeeded(partBytes: bytes) / 1_000_000), Int((free ?? 0) / 1_000_000)])
+                    }
+                    let cut = plan.cutParts(part: part, secondParts: secondParts)
+                    return (cut.done, cut.error, false, [])
                 }.value
-                done = error == nil
-                failure = error ?? failure
+                made = result.done
+                noRoom = result.noRoom
+                if noRoom { failure = "no room to cut: \(result.megabytes[0]) MB needed, \(result.megabytes[1]) MB free" }
+                else if let error = result.error { failure = error.localizedDescription }
             }
             guard let self else { return }   // the take is still a `.part`: finalised at the next launch
+            self.cuttingParts = false
             defer { self.stopQuestionOpen = false }
-            guard done, let secondURL else {
+            guard made > 0 else {
                 self.log("Could not split the recording (\(failure)) - keeping it as one")
-                self.notify("Could not split the recording", "It is saved as one recording, exactly as it was recorded.")
+                if noRoom { self.notify(SplitPlan.noRoomNotice.title, SplitPlan.noRoomNotice.body) }
+                else { self.notify("Could not split the recording", "It is saved as one recording, exactly as it was recorded.") }
                 self.finishSaved(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config,
-                                 silenceMinutes: nil, capHours: nil, ask: ask, calendarMatch: calendarMatch,
+                                 silenceMinutes: silenceMinutes, capHours: capHours, ask: ask, calendarMatch: calendarMatch,
                                  heldForCalendar: true, typedPeople: typedPeople)
                 return
             }
-            self.finishHalves(recorder: recorder, outcome: outcome, first: savedURL, second: secondURL, config: config,
-                              ask: ask, calendarMatch: calendarMatch, typedPeople: typedPeople, split: split)
+            if made < plan.cuts.count {
+                self.log("Could not make every cut (\(failure)): \(made) of \(plan.cuts.count) made, the rest stays in the first part")
+                self.notify("Could not split the recording everywhere",
+                            "Some cuts could not be made. What was not cut stays in the first part, exactly as it was recorded.")
+            }
+            self.finishHalves(recorder: recorder, outcome: outcome, parts: [savedURL] + secondURLs.suffix(made), config: config,
+                              ask: ask, calendarMatch: calendarMatch, typedPeople: typedPeople, plan: plan.keepingLast(made),
+                              silenceMinutes: silenceMinutes, capHours: capHours)
         }
     }
 
-    /// Both halves exist as `.part` files: sidecars, the speakers question per half, hand-over to the pipeline.
+    /// Every part exists as a `.part` file: sidecars, the speakers question per part, hand-over to the pipeline.
     @available(macOS 14.4, *)
-    private func finishHalves(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, first: URL, second: URL,
+    private func finishHalves(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, parts: [URL],
                               config: Config, ask: Bool, calendarMatch: CalendarMatch?, typedPeople: String,
-                              split: TwoMeetingsSplit.Suggestion) {
+                              plan: SplitPlan, silenceMinutes: Int?, capHours: Int?) {
         let recordingsDir = folderProvider()
         let recDir = recordingsDir.standardizedFileURL.path
-        let full = second.standardizedFileURL.path
-        let secondSource = full.hasPrefix(recDir + "/") ? String(full.dropFirst(recDir.count + 1)) : second.lastPathComponent
+        func source(_ url: URL) -> String {
+            let full = url.standardizedFileURL.path
+            return full.hasPrefix(recDir + "/") ? String(full.dropFirst(recDir.count + 1)) : url.lastPathComponent
+        }
         do {
-            let moved = try TwoMeetingsSplit.routeSidecars(
+            let moved = try plan.route(
                 workDir: Config.resolvePath(config.workDir),
-                firstBase: DistavoState.baseFor(recordingsDir: recordingsDir, path: first),
-                secondBase: DistavoState.baseFor(recordingsDir: recordingsDir, path: second),
-                cut: split.cut, secondSource: secondSource)
+                bases: parts.map { DistavoState.baseFor(recordingsDir: recordingsDir, path: $0) },
+                sources: parts.map { source($0) })
             if moved.lines + moved.marks > 0 {
-                log("Moved \(moved.lines) typed notes and \(moved.marks) key moments to the second recording")
+                log("Moved \(moved.lines) typed notes and \(moved.marks) key moments to the later recordings")
             }
         } catch {
-            log("Could not move the typed notes or key moments to the second recording: \(error.localizedDescription)")
+            log("Could not move the typed notes or key moments to the later recordings: \(error.localizedDescription)")
         }
-        log("Recording split in two at the quiet gap: \(first.lastPathComponent) and \(second.lastPathComponent)")
+        let first = parts[0]
+        log("Recording split into \(parts.count): \(parts.map(\.lastPathComponent).joined(separator: ", "))")
+        markRecorderTakes(parts, config: config)
 
         var inPerson = false
         if ask {
-            let headings = TwoMeetingsSplit.speakersHeadings(for: split)
-            for (url, heading, isFirst) in [(first, headings.first, true), (second, headings.second, false)] {
+            for (index, url) in parts.enumerated() {
+                let isFirst = index == 0
                 // Same order as for one recording: detection on the `.part`, the question, then the hand-over.
                 let detection = startLanguageDetection(partURL: url.appendingPathExtension("part"))
                 let answer = askSpeakers(
@@ -637,8 +914,8 @@ final class MeetingCaptureController: ObservableObject {
                     typedOthers: isFirst ? typedPeople : "",
                     prefillOthers: isFirst && config.calendar.attendeesAsParticipants
                         ? (calendarMatch?.attendees ?? []).joined(separator: ", ") : "",
-                    systemAudioHeard: outcome.systemAudioHeard, heading: heading,
-                    // The second meeting must not be pre-filled with the people just entered for the first.
+                    systemAudioHeard: outcome.systemAudioHeard, heading: plan.headings[index],
+                    // A later meeting must not be pre-filled with the people just entered for an earlier one.
                     suggestFromHistory: isFirst)
                 inPerson = inPerson || answer
                 if isFirst, calendarMatch != nil {
@@ -653,13 +930,24 @@ final class MeetingCaptureController: ObservableObject {
         } else {
             keepTypedPeople(typedPeople, for: first, config: config)
             recorder.finalizeDeferred(as: first)
-            recorder.finalizeHalf(part: second.appendingPathExtension("part"), to: second)
+            for url in parts.dropFirst() { recorder.finalizeHalf(part: url.appendingPathExtension("part"), to: url) }
         }
-        notify("Recording split into two meetings",
-               "\(first.lastPathComponent) and \(second.lastPathComponent) - Distavo will transcribe them shortly.")
-        // The whole take was heard or not; it is not known per half.
+        let names = parts.map(\.lastPathComponent)
+        notify(SplitPlan.noticeTitle(parts: parts.count),
+               "\(names.count == 2 ? names.joined(separator: " and ") : names.joined(separator: ", ")) - Distavo will transcribe them shortly.")
+        // Why the recording ended, when nobody ended it: said once, as for a recording saved whole.
+        if let capHours {
+            let text = RecordingDurationCap.stoppedText(hours: capHours, fileName: first.lastPathComponent)
+            notify(text.title, text.body)
+            log("Recording stopped automatically at the \(capHours)-hour limit")
+        } else if let silenceMinutes {
+            notify("Recording stopped after \(silenceMinutes) min of silence",
+                   "\(first.lastPathComponent) and the later parts are saved - Distavo will transcribe them shortly.")
+            log("Recording stopped automatically after \(silenceMinutes) min of silence")
+        }
+        // The whole take was heard or not; it is not known per part.
         if !outcome.systemAudioHeard && !inPerson {
-            noSystemAudioNotice(stoppedBySilence: false, microphoneHeard: outcome.microphoneHeard)
+            noSystemAudioNotice(stoppedBySilence: silenceMinutes != nil, microphoneHeard: outcome.microphoneHeard)
         } else if !outcome.microphoneHeard {
             notify("The microphone was silent in that recording",
                    "Check the Microphone permission in System Settings → Privacy & Security, and your input device.")
@@ -687,10 +975,80 @@ final class MeetingCaptureController: ObservableObject {
         let seconds = Int(Date().timeIntervalSince(startedAt))
         elapsedLabel = String(format: "%d:%02d", seconds / 60, seconds % 60)
         warnIfSystemAudioSilent(after: seconds)
+        checkWriteHealth()
+        guard isRecording else { return }   // a write failure ended the take
         checkSilence()
         checkCallEnded(at: ProcessInfo.processInfo.systemUptime)   // monotonic, like the silence monitor
         checkDurationCap(at: ProcessInfo.processInfo.systemUptime)
     }
+
+    /// Once a second (#7048): the recorder only counts failed writes on its audio queue; here the one log line is
+    /// written and, when the failures have gone on for `RecordingWriteMonitor.stopAfterSeconds` of audio, the
+    /// recording is stopped through the normal stop path (what was written is kept and processed) with ONE
+    /// notification that says why. Day mode ends the same way (its stop ends the day).
+    private func checkWriteHealth() {
+        guard #available(macOS 14.4, *), isRecording, let recorder = recorder as? MeetingRecorder else { return }
+        let health = recorder.drainWriteHealth()
+        if let line = health.logLine { log(line) }
+        guard health.stopDue else { return }
+        log("Recording stopped: audio could not be written for \(Int(RecordingWriteMonitor.stopAfterSeconds)) s in a row (\(health.summary))")
+        notify("Recording stopped: it could not be written",
+               "Distavo could not save the audio to the disk (is it full?), so it stopped the recording. "
+               + "What was recorded up to then is kept and will be transcribed.")
+        #if EDITION_DIRECT
+        if isDayMode {
+            // A stall of a few seconds must not end the whole day: this take ends as a session (like the length
+            // limit of one recording does) and the next take's start decides, through its three tries and the
+            // free-space refusal. The day ends only if no take can start (`startNextDayTake`).
+            dayCutter?.countManualSession()
+            stop(reason: .daySession)
+            startNextDayTake()
+            return
+        }
+        #endif
+        stop(reason: .storage)
+    }
+
+    /// Free-space check when a recording starts (#6670, `RecordingStartCheck`). Every start passes here: the menu,
+    /// the shortcut, the schedule and each take of day mode. It never asks a question: a refusal or a warning is a
+    /// notification (an automatic start's repeats follow `RecordingStartCheck.noticeDue`). A volume that cannot be read
+    /// (nil) starts; the read runs off the main thread, a slow or hung network volume must not freeze the menu.
+    private func storageAllowsStart(automatic: Bool) async -> Bool {
+        let folder = folderProvider()
+        let recording = configProvider().recording
+        let free = await Task.detached(priority: .utility) { RecordingStorage.freeBytes(at: folder) }.value
+        let verdict = RecordingStartCheck.evaluate(
+            freeBytes: free,
+            bytesPerHour: recording.storageFormat.bytesPerHour(sampleRate: 48_000),   // the tap's usual rate
+            capHours: recording.maxDurationHours)
+        let now = ProcessInfo.processInfo.systemUptime
+        switch verdict {
+        case .ok:
+            return true
+        case .low(let minutes):
+            log("Warning: about \(minutes) min of recording fit on the disk")
+            if RecordingStartCheck.noticeDue(refused: false, last: lastLowSpaceNoticeAt, now: now) {
+                lastLowSpaceNoticeAt = now
+                let text = RecordingStartCheck.lowText(minutesLeft: minutes, format: recording.storageFormat)
+                notify(text.title, text.body)
+            }
+            return true
+        case .refuse(let minutes):
+            log("Recording not started: only about \(minutes) min of recording fit on the disk")
+            // A start somebody asked for (menu, shortcut, link, a reminder's Record button) ALWAYS says why it did
+            // not happen; only an automatic start (a day-mode take, the schedule) is throttled.
+            if !automatic || RecordingStartCheck.noticeDue(refused: true, last: lastRefusedNoticeAt, now: now) {
+                lastRefusedNoticeAt = now
+                let text = RecordingStartCheck.refuseText(minutesLeft: minutes, format: recording.storageFormat)
+                notify(text.title, text.body)
+            }
+            return false
+        }
+    }
+    private var lastLowSpaceNoticeAt: TimeInterval?
+    private var lastRefusedNoticeAt: TimeInterval?
+    /// `stop(reason: .storage)` posted its own notification: `finishSaved` must not add a second one.
+    private var storageStopNoticeGiven = false
 
     /// Once a second: the longest-recording cap (`RecordingDurationCap`, 8 h by default). The limit follows
     /// Settings live; the elapsed time is monotonic, so a clock change never stops or extends a take.
@@ -699,6 +1057,16 @@ final class MeetingCaptureController: ObservableObject {
         durationCap.hours = configProvider().recording.maxDurationHours
         switch durationCap.observe(elapsed: now - capStartUptime) {
         case .none: break
+        case .warn where isDayMode: break
+        case .stop where isDayMode:
+            // The limit of one recording ends a session, not the day.
+            #if EDITION_DIRECT
+            log("Day recording: the session reached the length limit of one recording - starting the next")
+            dayCutter?.countManualSession()
+            stop(reason: .daySession)
+            startNextDayTake()
+            #endif
+            break
         case .warn(let minutesLeft):
             let text = RecordingDurationCap.warningText(minutesLeft: minutesLeft, hours: durationCap.hours)
             log("Recording reaches the \(durationCap.hours)-hour limit in \(minutesLeft) min")
@@ -712,18 +1080,29 @@ final class MeetingCaptureController: ObservableObject {
     /// Once a second, only with meeting detection and `stop_when_call_ends` on (#4007): stop 60 s after the
     /// call app that was holding the microphone released it. The decision is `MeetingEndPolicy` (pure, in
     /// DistavoCore); this reads which processes capture the mic (read-only Core Audio metadata, Distavo
-    /// excluded) and stops. A call never seen, or an unreadable capture state, never stops anything.
+    /// excluded) and stops. A call never seen, or an unreadable capture state, never stops anything. Also armed, for
+    /// THIS recording only, when the schedule started it and `schedule.stop_behaviour` is when_call_ends
+    /// (`ScheduledRecordingEnd.callEndArmed`), whether or not meeting detection is on.
     private func checkCallEnded(at now: TimeInterval) {
         let detection = configProvider().meetingDetection
-        guard isRecording else { return }
-        guard CallEndStop.isArmed(detection) else {
+        guard isRecording, !isDayMode else { return }   // day mode cuts on silence only
+        let scheduled = ScheduledRecordingEnd.callEndArmed(startedBySchedule: startedBySchedule,
+                                                           schedule: configProvider().schedule)
+        guard CallEndStop.isArmed(detection) || scheduled else {
             // Disarmed (switched off in Settings): forget what was seen, so switching it back on later in the
             // same recording cannot stop at once on a stale release time (review of p).
             callEndPolicy = CallEndStop.policy()
             return
         }
-        let signal = CallEndStop.callActive(capturing: MeetingDetectionController.capturingBundleIDs(),
-                                            config: detection)
+        let capturing = MeetingDetectionController.capturingBundleIDs()
+        let signal: Bool?
+        if startedBySchedule, var filter = scheduledCallSignal {
+            // The schedule's recording: the previous meeting's call, still holding the microphone at the start, is ignored.
+            signal = filter.callActive(capturing: capturing, config: detection)
+            scheduledCallSignal = filter
+        } else {
+            signal = CallEndStop.callActive(capturing: capturing, config: detection)
+        }
         guard callEndPolicy.observe(now: now, callActive: signal) == .stop else { return }
         log("The call released the microphone 60 s ago - stopping the recording")
         stop(reason: .callEnded)
@@ -738,13 +1117,13 @@ final class MeetingCaptureController: ObservableObject {
     private func checkSilence() {
         guard #available(macOS 14.4, *), var monitor = silenceMonitor,
               let recorder = recorder as? MeetingRecorder else { return }
-        monitor.policy = SilencePolicy(config: configProvider())
+        monitor.policy = isDayMode ? SilencePolicy() : SilencePolicy(config: configProvider())
         let levels = recorder.drainLevels()
         let event = monitor.ingest(mic: levels.mic, system: levels.system,
                                    at: ProcessInfo.processInfo.systemUptime)
         twoMeetings.ingest(mic: levels.mic, system: levels.system, at: ProcessInfo.processInfo.systemUptime)
         silenceMonitor = monitor
-        if startLevelCheck.ingest(mic: levels.mic, system: levels.system) {
+        if startLevelCheck.ingest(mic: levels.mic, system: levels.system), !isDayMode {
             log("Warning: no sound at all in the first \(startLevelCheck.window) s of recording")
             notify("Nothing is being recorded",
                    "No sound from the microphone or the call in the first \(startLevelCheck.window) seconds. "
@@ -753,20 +1132,17 @@ final class MeetingCaptureController: ObservableObject {
 
         if micLevelCheck.ingest(mic: levels.mic, system: levels.system) {
             log("Warning: microphone silent for the first \(micLevelCheck.window) s while the call is audible")
-            // Say WHY when we can tell (permission / which input), per MicDiagnosis (#3930).
-            let permission: MicDiagnosis.Permission
-            switch AVCaptureDevice.authorizationStatus(for: .audio) {
-            case .authorized: permission = .granted
-            case .notDetermined: permission = .undetermined
-            case .restricted: permission = .restricted
-            default: permission = .denied
-            }
-            let diagnosis = MicDiagnosis.diagnose(permission: permission, inputName: liveInputName, inputMuted: false)
-            notify("Your microphone is silent",
-                   "The other side is coming through, but nothing is reaching the microphone. " + diagnosis.message)
+            postMicSilentNotice(recorder: recorder)
+        }
+        if micNoticeShown, !micLevelCheck.warning {   // sound came back (or Ignore): the warning is out of date
+            micNoticeShown = false
+            clearMicNotification()
         }
 
         if applyMicFallback(levels: levels, recorder: recorder) { return }   // take ended
+        #if EDITION_DIRECT
+        if dayTick(levels: levels) { return }   // the session ended, or the day
+        #endif
 
         switch event {
         case .autoStop(let silentFor):
@@ -797,6 +1173,157 @@ final class MeetingCaptureController: ObservableObject {
         }
     }
 
+    private static func microphonePermission() -> MicDiagnosis.Permission {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return .granted
+        case .notDetermined: return .undetermined
+        case .restricted: return .restricted
+        default: return .denied
+        }
+    }
+
+    // MARK: "Your microphone is silent" with buttons (#3930)
+
+    /// Say WHY when we can tell (permission / muted / which input) and offer what can be done about it. The device
+    /// list and the mute reading are Core Audio property reads, taken off the main thread; the notification is posted
+    /// only if the same recording is still running by then.
+    @available(macOS 14.4, *)
+    private func postMicSilentNotice(recorder: MeetingRecorder) {
+        guard let token = recordingToken else { return }
+        let permission = Self.microphonePermission()
+        let uid = recorder.inputUID
+        let name = liveInputName.map(RecordingInput.sanitisedName)
+        Task.detached(priority: .utility) { [weak self] in
+            let devices = AudioInputDevices.inputs()
+            let muted = uid.map { AudioInputDevices.isInputMuted(uid: $0) } ?? false
+            await MainActor.run {
+                // The reads took a moment: post only if this recording is still running and the warning still stands
+                // (sound may have returned, or Ignore been chosen), and describe the input it is on NOW.
+                guard let self, self.recordingToken == token, self.isRecording, self.micLevelCheck.warning,
+                      let current = self.recorder as? MeetingRecorder else { return }
+                let nowUID = current.inputUID
+                let nowName = nowUID == uid ? name : self.liveInputName.map(RecordingInput.sanitisedName)
+                let diagnosis = MicDiagnosis.diagnose(permission: permission, inputName: nowName,
+                                                      inputMuted: nowUID == uid ? muted : false)
+                let plan = MicNoticePlan.make(diagnosis: diagnosis,
+                                              otherInputs: MicInputChooser.otherInputs(devices: devices, currentID: nowUID))
+                let title = "Your microphone is silent"
+                let body = "The other side is coming through, but nothing is reaching the microphone. " + diagnosis.message
+                self.log("Microphone diagnosis: \(diagnosis.cause); buttons: \(plan.buttons.map(\.title).joined(separator: ", "))")
+                self.micNoticeShown = true
+                if let post = self.notifyMicSilent { post(title, body, plan, token) } else { self.notify(title, body) }
+            }
+        }
+    }
+
+    /// A button on the warning was clicked (delivered by the notification delegate on the main actor). "Open
+    /// Microphone Settings" never gets here: `Notifier` opens it itself, so it works even for a click that launched the app.
+    func micNoticeAction(_ button: MicNoticeButton, token: String?, settings: MicSettingsTarget) {
+        let live = isRecording ? recordingToken : nil
+        let outcome = MicNoticeClick.resolve(button, noticeToken: token, currentToken: live)
+        guard outcome == .act else {
+            // Said once, and only for the button that would have changed something; nothing is changed.
+            if button == .switchInput, let n = MicNoticeClick.notice(for: outcome) { notify(n.title, n.body) }
+            return
+        }
+        switch button {
+        case .openSettings:
+            if let url = URL(string: settings.urlString) { NSWorkspace.shared.open(url) }   // on the owner's click only
+        case .ignore:
+            ignoreMicWarning()
+        case .switchInput:
+            if #available(macOS 14.4, *) { chooseMicInput(token: token) }
+        }
+    }
+
+    /// "Ignore": a listening-only call. No further warning for this recording and the label is withdrawn. Like
+    /// `keepRecording()` it leaves the automatic input fallback (`recording.mic_auto_switch`) alone.
+    private func ignoreMicWarning() {
+        micLevelCheck.ignore()
+        allInputsSilent = false
+        micNoticeShown = false
+        clearMicNotification()
+        log("Microphone warning ignored for this recording")
+    }
+
+    /// "Switch Input…": a small NON-modal chooser (`MicChooserPanel`, closes itself after 60 s = Cancel), then the same
+    /// `switchInput` path the automatic fallback uses. The tick keeps running while it is open (a modal alert would
+    /// stop it), and everything is checked again when it closes: the recording may have ended or the device gone.
+    @available(macOS 14.4, *)
+    private func chooseMicInput(token: String?) {
+        if let open = micChooser { open.bringToFront(); return }   // a second click never opens a second chooser
+        guard let rec = recorder as? MeetingRecorder else { return }
+        let choices = MicInputChooser.choices(devices: AudioInputDevices.inputs(), currentID: rec.inputUID)
+        guard !choices.isEmpty else {
+            notify("No input to switch to", "No microphone is available to switch to.")
+            return
+        }
+        micNoticeShown = false
+        clearMicNotification()   // the question is being answered: the warning leaves
+        let panel = MicChooserPanel(choices: choices) { [weak self] choice in
+            guard let self else { return }
+            self.micChooser = nil
+            if let choice { self.applyManualMicChoice(choice, token: token) }
+        }
+        micChooser = panel
+        panel.show()
+    }
+
+    /// The chooser closed with a choice: check the world again, then move the recording.
+    @available(macOS 14.4, *)
+    private func applyManualMicChoice(_ choice: MicInputChoice, token: String?) {
+        let current = recorder as? MeetingRecorder
+        let decision = MicManualSwitch.decide(chosenID: choice.id, currentID: current?.inputUID,
+                                              available: AudioInputDevices.inputs(), noticeToken: token,
+                                              currentToken: isRecording && current != nil ? recordingToken : nil)
+        guard case .switchTo(let uid) = decision, let current else {
+            if let n = MicManualSwitch.notice(for: decision) { notify(n.title, n.body) }
+            return
+        }
+        let before = current.inputName ?? "the microphone"
+        guard let now = moveRecorder(current, to: uid) else {
+            if endIfCaptureLost(current, before: before) { return }   // restore failed too: the take is saved and ended
+            let n = MicManualSwitch.failureNotice(chosen: choice.title, stillOn: current.inputName)
+            notify(n.title, n.body)   // the previous input is back: nothing changed
+            return
+        }
+        // The owner chose, so the automatic policy stays off for the rest of this recording (it must not move the
+        // microphone away again). One fresh warning check is armed for the new input, so a hand-picked input that is
+        // silent too, or that dies later, is still noticed once.
+        micFallback = nil
+        micLevelCheck = MicLevelCheck(window: isDayMode ? 0 : configProvider().micSilenceWarningSeconds)
+        allInputsSilent = false
+        liveInputName = now
+        micSwitched = (micSwitched?.first ?? before, now, true)
+        micNoticeShown = false
+        clearMicNotification()
+        let shown = RecordingInput.sanitisedName(now)
+        log("Microphone \(RecordingInput.sanitisedName(before)) switched by hand to \(shown)")
+        notify("Microphone switched", "Now recording from \(shown.isEmpty ? "the chosen input" : shown).")
+    }
+
+    /// Move the take to another input without ending it (`MeetingRecorder.switchInput`); nil when that failed.
+    @available(macOS 14.4, *)
+    private func moveRecorder(_ recorder: MeetingRecorder, to uid: String) -> String? {
+        do { return try recorder.switchInput(toUID: uid) }
+        catch { log("Microphone switch failed: \(error.localizedDescription)"); return nil }
+    }
+
+    /// A failed switch whose restore also failed leaves the take open with no device: stop it (saving what was
+    /// recorded) and say so, instead of recording nothing in silence. Returns true when it did. Device names are
+    /// sanitised wherever they reach a notification or the log.
+    @available(macOS 14.4, *)
+    private func endIfCaptureLost(_ recorder: MeetingRecorder, before: String) -> Bool {
+        guard !recorder.isCapturing else { return false }
+        let shown = RecordingInput.sanitisedName(before)
+        log("Recording stopped: the microphone could not be switched and \(shown) could not be restored")
+        notify("Recording stopped — microphone lost",
+               "Distavo could not switch away from \(shown) or go back to it. "
+               + "What was recorded so far has been saved; start a new recording to continue.")
+        stop(reason: .manual)
+        return true
+    }
+
     /// #4039: feed the shared silence signal to the fallback policy and carry out what it says.
     /// Every switch is announced (notification, activity log, menu label); all-silent is announced
     /// even when the call side is silent too, the case #3930 skips.
@@ -809,39 +1336,29 @@ final class MeetingCaptureController: ObservableObject {
         let action = fb.ingest(mic: levels.mic, available: available)
         micFallback = fb.finished ? nil : fb
         let before = recorder.inputName ?? "the microphone"
-        func move(to uid: String) -> String? {
-            do { return try recorder.switchInput(toUID: uid) }
-            catch { log("Microphone switch failed: \(error.localizedDescription)"); return nil }
-        }
-        // A failed switch whose restore also failed leaves the take open with no device: stop it
-        // (saving what was recorded) and say so, instead of recording nothing in silence.
-        func endIfCaptureLost() -> Bool {
-            guard !recorder.isCapturing else { return false }
-            log("Recording stopped: the microphone could not be switched and \(before) could not be restored")
-            notify("Recording stopped — microphone lost",
-                   "Distavo could not switch away from \(before) or go back to it. "
-                   + "What was recorded so far has been saved; start a new recording to continue.")
-            stop(reason: .manual)
-            return true
-        }
         switch action {
         case .none:
             break
         case .switchTo(let uid):
-            if let now = move(to: uid) {
+            if let now = moveRecorder(recorder, to: uid) {
                 liveInputName = now
-                log("Microphone \(before) was silent, now using \(now)")
-                notify("Microphone switched", "\(before) was silent, now using \(now).")
+                micSwitched = (micSwitched?.first ?? before, now, micSwitched?.manual ?? false)
+                let was = RecordingInput.sanitisedName(before), using = RecordingInput.sanitisedName(now)
+                log("Microphone \(was) was silent, now using \(using)")
+                notify("Microphone switched", "\(was) was silent, now using \(using).")
             } else {
                 micFallback = nil   // could not move: stop trying rather than loop on a broken device
-                if endIfCaptureLost() { return true }
+                if endIfCaptureLost(recorder, before: before) { return true }
             }
         case .allSilent(let back):
             if let back {
-                if let now = move(to: back) { liveInputName = now } else if endIfCaptureLost() { return true }
+                if let now = moveRecorder(recorder, to: back) {
+                    liveInputName = now
+                    micSwitched = (micSwitched?.first ?? before, now, micSwitched?.manual ?? false)
+                } else if endIfCaptureLost(recorder, before: before) { return true }
             }
             allInputsSilent = true
-            log("No microphone is picking up sound; staying on \(recorder.inputName ?? "the first input")")
+            log("No microphone is picking up sound; staying on \(RecordingInput.sanitisedName(recorder.inputName ?? "the first input"))")
             notify("No microphone is picking up sound",
                    "Check that it is not muted, plugged in, and that Distavo has microphone access.")
             silenceNotice = "mic silent"
@@ -856,7 +1373,7 @@ final class MeetingCaptureController: ObservableObject {
     /// can still fix it. Mic-only notes are legitimate, so it is a notification
     /// rather than a modal and the privacy pane is not opened mid-call.
     private func warnIfSystemAudioSilent(after seconds: Int) {
-        guard #available(macOS 14.4, *), !warnedSilentSystemAudio,
+        guard #available(macOS 14.4, *), !warnedSilentSystemAudio, !isDayMode,
               seconds >= Self.silentSystemAudioWarningSeconds,
               let recorder = recorder as? MeetingRecorder else { return }
         warnedSilentSystemAudio = true
@@ -868,11 +1385,173 @@ final class MeetingCaptureController: ObservableObject {
                + "Recording. Recording a mic-only note? Ignore this.")
     }
 
+    // MARK: Day mode (docs/day-mode.md; Direct edition only)
+
+    #if EDITION_DIRECT
+    /// Whether the owner allowed day mode on this Mac (Settings > Recording > Day mode).
+    var dayModeAllowed: Bool {
+        Self.isSupported && DayModeConsent.isAllowed(configProvider().dayMode, hardwareID: MachineIdentity.hardwareID)
+    }
+    var isRecordingDay: Bool { dayCutter != nil }
+
+    /// Menu "Record the Day": record for `length`, cut into sessions by `DaySessionCutter`.
+    func startDay(_ length: DayModeLength) {
+        guard dayModeAllowed else {
+            notify("Day mode is not allowed on this Mac", "Allow it in Settings, Recording, Day mode.")
+            return
+        }
+        guard !isRecording, !isStarting, dayCutter == nil else {
+            notify("A recording is running", "Stop it first, then start the day recording.")
+            return
+        }
+        dayCutter = DaySessionCutter(policy: .init(config: configProvider().dayMode, length: length),
+                                     now: ProcessInfo.processInfo.systemUptime)
+        dayStartedAt = Date()
+        dayTake = 0
+        log("Day recording started (\(length.menuTitle.lowercased()))")
+        Task {
+            await start()
+            guard isRecording else {
+                clearDay()   // start() said why
+                return
+            }
+            notify("Recording the day",
+                   "Distavo records until you stop it" + (length.hours.map { " or \($0) hours have passed" } ?? "")
+                   + ", and writes a note for every stretch of talk. Sessions without your voice are "
+                   + (configProvider().dayMode.deleteWithoutMyVoice ? "deleted." : "kept and marked."))
+        }
+    }
+
+    /// A take of the day began: mark it as a day session from its first second (a take recovered after a
+    /// crash is then still one) and tell the cutter.
+    @available(macOS 14.4, *)
+    private func beginDayTake(recorder: MeetingRecorder) {
+        guard dayCutter != nil, let dayStartedAt else { return }
+        dayTake += 1
+        dayCutter?.takeStarted(at: ProcessInfo.processInfo.systemUptime)
+        if let url = recorder.fileURL {
+            let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
+            do {
+                try DaySession(take: dayTake, dayStarted: dayStartedAt)
+                    .save(workDir: Config.resolvePath(configProvider().workDir), base: base)
+            } catch {
+                // Without the mark the take is an ordinary recording: kept, never deleted.
+                log("Day recording: could not mark \(url.lastPathComponent) as a day session (\(error.localizedDescription))")
+            }
+        }
+        updateDayLabel()
+    }
+
+    private func updateDayLabel() {
+        guard let cutter = dayCutter else { dayModeLabel = nil; return }
+        let n = cutter.sessionsKept
+        dayModeLabel = "day · \(n) session\(n == 1 ? "" : "s")"
+    }
+
+    /// Once a second, after the other checks. Returns true when the running take ended.
+    private func dayTick(levels: (mic: Float, system: Float)) -> Bool {
+        guard var cutter = dayCutter, let dayStartedAt else { return false }
+        let event = cutter.ingest(mic: levels.mic, system: levels.system, at: ProcessInfo.processInfo.systemUptime,
+                                  wallElapsed: Date().timeIntervalSince(dayStartedAt))
+        dayCutter = cutter
+        // The levels behind the decision, for the log (numbers only): the thresholds are still guesses.
+        if event != .none { log("Day recording levels: \(cutter.levelSummary)") }
+        switch event {
+        case .none:
+            return false
+        case .endSession(let silentFor):
+            log("Day recording: session ended after \(Int(silentFor / 60)) min without sound")
+            stop(reason: .daySession)
+            startNextDayTake()
+        case .discardTake:
+            endSilentDayTake()
+            startNextDayTake()
+        case .dayOver(let keepTake):
+            if keepTake { stop(reason: .daySession) } else { endSilentDayTake() }
+            finishDay(note: nil)
+        }
+        updateDayLabel()
+        return true
+    }
+
+    /// Nothing was heard in the running take: throw it away. Not when the owner typed Quick Notes or marked a
+    /// key moment in it: then it is saved like a session.
+    private func endSilentDayTake() {
+        guard #available(macOS 14.4, *), let recorder = recorder as? MeetingRecorder else { return }
+        guard quickNotes.items.isEmpty, keyMoments.count == 0 else {
+            dayCutter?.countManualSession()
+            stop(reason: .daySession)
+            return
+        }
+        timer?.invalidate()
+        timer = nil
+        endSilenceTracking()
+        let name = recorder.discard()
+        liveAssist.end(discard: true)
+        self.recorder = nil
+        isRecording = false
+        quickNotes.endAndDelete()
+        keyMoments.endAndDelete()
+        if let name { removeDaySidecar(fileName: name) }
+    }
+
+    private func removeDaySidecar(fileName: String) {
+        let url = folderProvider().appendingPathComponent(fileName)
+        DaySession.remove(workDir: Config.resolvePath(configProvider().workDir),
+                          base: DistavoState.baseFor(recordingsDir: folderProvider(), path: url))
+    }
+
+    /// The next take of the day. A recorder that will not start is tried three times, ten seconds apart
+    /// (an input device that is just changing); then the day ends and says so.
+    private func startNextDayTake() {
+        Task {
+            for attempt in 1...3 {
+                guard dayCutter != nil, !isRecording else { return }
+                await start(automatic: true)
+                if isRecording || dayCutter == nil { return }
+                log("Day recording: the recorder did not start (attempt \(attempt) of 3)")
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+            guard dayCutter != nil, !isRecording else { return }
+            finishDay(note: "The recorder could not start again, so the day recording stopped.")
+        }
+    }
+
+    /// Stop chosen by the owner: the running take is saved when it holds a session, thrown away when nothing
+    /// was heard in it, and the day ends.
+    private func endDay() {
+        guard var cutter = dayCutter else { return }
+        if cutter.takeIsSession {
+            cutter.countManualSession()
+            dayCutter = cutter
+            stop(reason: .daySession)
+        } else {
+            endSilentDayTake()
+        }
+        finishDay(note: nil)
+    }
+
+    private func clearDay() {
+        dayCutter = nil
+        dayStartedAt = nil
+        dayModeLabel = nil
+    }
+
+    private func finishDay(note: String?) {
+        let sessions = dayCutter?.sessionsKept ?? 0
+        clearDay()
+        let text = DaySessionCutter.finishedText(sessions: sessions)
+        log("Day recording finished: \(sessions) session\(sessions == 1 ? "" : "s")" + (note.map { " (\($0))" } ?? ""))
+        notify(text.title, [note, text.body].compactMap { $0 }.joined(separator: " "))
+    }
+    #endif
+
     // MARK: Speakers question (Vikunja #2182)
 
     /// The people typed in Quick Notes become the participants of the recording when nothing else answered
     /// the question (never over an answer that is already there).
-    private func keepTypedPeople(_ people: String, for url: URL, config: Config) {
+    // Not private: also called by `MeetingCaptureController+DayMap.swift`.
+    func keepTypedPeople(_ people: String, for url: URL, config: Config) {
         guard !people.isEmpty else { return }
         let workDir = Config.resolvePath(config.workDir)
         let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
@@ -888,18 +1567,55 @@ final class MeetingCaptureController: ObservableObject {
     private func askSpeakers(for url: URL, config: Config, detection: Task<[LanguageDetection], Never>?,
                              typedOthers: String = "", prefillOthers: String = "", systemAudioHeard: Bool = false,
                              heading: String? = nil, suggestFromHistory: Bool = true) -> Bool {
+        askSpeakersAnswer(for: url, config: config, detection: detection, typedOthers: typedOthers,
+                          prefillOthers: prefillOthers, systemAudioHeard: systemAudioHeard, heading: heading,
+                          suggestFromHistory: suggestFromHistory).inPerson
+    }
+
+    /// The question itself. `allowLater` (`recording.ask_later`, the end-of-recording question only) adds the
+    /// "Ask Me Later" button and its delay pop-up; with it false the alert is exactly what it was.
+    /// `prefilled` is the dropped-file form (`DroppedFileSheet.prefill`): its values and source line replace the
+    /// history suggestions.
+    private func askSpeakersAnswer(for url: URL, config: Config, detection: Task<[LanguageDetection], Never>?,
+                                   typedOthers: String = "", prefillOthers: String = "", systemAudioHeard: Bool = false,
+                                   heading: String? = nil, suggestFromHistory: Bool = true,
+                                   allowLater: Bool = false, prefilled: DroppedFileSheet.Prefill? = nil,
+                                   informative: String? = nil,
+                                   savedHints: SpeakerHints? = nil, savedLanguage: LanguageOverride? = nil,
+                                   late: Bool = false,
+                                   recallFor: ((_ formHeight: CGFloat) -> RecallAidsPanel?)? = nil) -> SpeakersAnswer {
         let owner = config.noteOwner.trimmingCharacters(in: .whitespaces)
         let ownerLabel = owner.isEmpty || owner == "Me" ? "me" : "\(owner), me"
+        // A LATE form (Ask Me Later reminder, dropped file) starts from what is already saved for the recording and
+        // MERGES its answer back (`LateAnswer.merged`): it never drops what the form does not show.
+        let saved = late && !(savedHints?.isEmpty ?? true) ? savedHints : nil
 
         // Empty = automatic (#3580). A count set in Settings pre-fills; otherwise the field follows the
         // number of people named below until the owner types in it.
-        let count = NSTextField(string: config.transcribe.numSpeakers > 0 ? String(config.transcribe.numSpeakers) : "")
+        let count = NSTextField(string: saved?.count.map(String.init)
+                                ?? (config.transcribe.numSpeakers > 0 ? String(config.transcribe.numSpeakers) : ""))
         count.placeholderString = "auto"
         count.alignment = .right
         // Recommended values from earlier sheets (#3943): editable, never sent unless left in.
-        let suggested = SpeakerSuggestions.make(
+        var suggested = SpeakerSuggestions.make(
             history: suggestFromHistory ? SpeakerSuggestions.recentHistory(workDir: Config.resolvePath(config.workDir)) : [],
             calendarOthers: prefillOthers)
+        if let prefilled {
+            // A dropped file: what `DroppedFileSheet.prefill` found (a twin's sheet, or recent meetings), shown with its own source line.
+            suggested = SpeakerSuggestions.empty
+            suggested.role = SpeakerSuggestions.role(in: prefilled.hints.participants)
+            suggested.roleOrigin = .lastUsed
+            suggested.others = SpeakerSuggestions.others(in: prefilled.hints.participants)
+            suggested.othersOrigin = .lastUsed
+            suggested.terms = prefilled.hints.terms ?? []
+            suggested.termsOrigin = .lastUsed
+        }
+        if let saved {
+            suggested = SpeakerSuggestions.empty
+            suggested.role = SpeakerSuggestions.role(in: saved.participants)
+            suggested.others = SpeakerSuggestions.others(in: saved.participants)
+            suggested.terms = saved.terms ?? []
+        }
         let myRole = NSTextField(string: suggested.role ?? "")
         myRole.placeholderString = "e.g. candidate, host, the one taking notes"
         let others = NSTextField(string: suggested.others)   // calendar attendees (#2946) or last used, editable
@@ -919,6 +1635,7 @@ final class MeetingCaptureController: ObservableObject {
         let boxPolicy = InPersonBoxPolicy.make(systemAudioHeard: systemAudioHeard)   // #4023
         let inPersonBox = NSButton(checkboxWithTitle: boxPolicy.title, target: nil, action: nil)
         inPersonBox.toolTip = boxPolicy.tooltip
+        if saved?.capture == SpeakerHints.inPersonCapture { inPersonBox.state = .on }
         let inPersonHelp = NSTextField(wrappingLabelWithString: boxPolicy.help)
         inPersonHelp.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         inPersonHelp.textColor = .secondaryLabelColor
@@ -977,6 +1694,10 @@ final class MeetingCaptureController: ObservableObject {
         for choice in templateChoices { templatePopup.addItem(withTitle: choice.title) }
         templatePopup.selectItem(at: StopSheetTemplate.preselectedIndex(
             config: config, folder: templateFolder, lastPicks: templatePicks))
+        // A late form shows the template already chosen for this recording.
+        if late, let t = savedLanguage?.template, let i = templateChoices.firstIndex(where: { $0.value == t }) {
+            templatePopup.selectItem(at: i)
+        }
         var userChangedTemplate = false
         let templateTarget = LanguagePickerActionTarget { userChangedTemplate = true }
         templatePopup.target = templateTarget
@@ -1059,7 +1780,9 @@ final class MeetingCaptureController: ObservableObject {
         }
         peoplePopup.target = peopleTarget
         peoplePopup.action = #selector(LanguagePickerActionTarget.picked)
-        let sourceNote = NSTextField(wrappingLabelWithString: suggested.sourceLine ?? "")
+        let sourceLineText = saved != nil ? "These are the names already saved for this recording. Edit or add to them; blank fields are left as they are."
+            : (prefilled != nil ? prefilled?.sourceLine : suggested.sourceLine)
+        let sourceNote = NSTextField(wrappingLabelWithString: sourceLineText ?? "")
         sourceNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         sourceNote.textColor = .secondaryLabelColor
         sourceNote.isSelectable = false
@@ -1072,7 +1795,7 @@ final class MeetingCaptureController: ObservableObject {
         if !recentSets.isEmpty { rows.append(row("", recentPopup, width: 300)) }
         if !people.isEmpty { rows.append(row("", peoplePopup, width: 300)) }
         rows.append(row("Terms for this meeting:", meetingTerms, width: 300))
-        if suggested.sourceLine != nil { rows.append(row("", sourceNote, width: 300)) }
+        if sourceLineText != nil { rows.append(row("", sourceNote, width: 300)) }
         if boxPolicy.visible {
             rows.append(row("", inPersonBox, width: 300))
             rows.append(row("", inPersonHelp, width: 300))
@@ -1085,10 +1808,21 @@ final class MeetingCaptureController: ObservableObject {
         }
         rows.append(row("Write notes in:", noteLanguagePopup, width: 200))
         rows.append(row("Note template:", templatePopup, width: 200))
+        // "Ask Me Later" (`recording.ask_later`): how long to wait. Only with the option on; nothing changes otherwise.
+        let laterPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        if allowLater {
+            for choice in AskLaterChoice.menu { laterPopup.addItem(withTitle: choice.title) }
+            laterPopup.selectItem(at: 0)
+            rows.append(row("If you ask me later:", laterPopup, width: 200))
+        }
         let form = NSStackView(views: rows)
         form.orientation = .vertical
         form.alignment = .trailing
         form.spacing = 8
+        // Late form only (#4021): what jogs the memory, above the rows, if the screen has room for it.
+        form.layoutSubtreeIfNeeded()
+        let recall = recallFor?(form.fittingSize.height)
+        if let recall { form.insertArrangedSubview(recall.view, at: 0) }
         // #6982/#6983: the sheet used to be a fixed 300/350 pt tall, but with every row showing (recent people, source
         // line, in-person box and help, language status) the rows need ~430 pt, so they overlapped: text drawn over
         // text over NSAlert's own message (the mangled text of #6982), and the stack's top rows (the people count)
@@ -1122,19 +1856,27 @@ final class MeetingCaptureController: ObservableObject {
 
         let alert = NSAlert()
         alert.messageText = heading ?? "Who was in this meeting?"
-        alert.informativeText = "Distavo uses this to name the speakers and write the notes and follow-up email from your side. Leave it blank to skip. (Turn this question off in Settings.)"
+        alert.informativeText = informative ?? "Distavo uses this to name the speakers and write the notes and follow-up email from your side. Leave it blank to skip. (Turn this question off in Settings.)"
         alert.accessoryView = form
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Skip")
+        if allowLater { alert.addButton(withTitle: "Ask Me Later") }
         NSApp.activate(ignoringOtherApps: true)
         alert.window.initialFirstResponder = myRole
         // NSControl.target is weak: keep both popup targets alive for the modal run.
+        recall?.start()
         let response = withExtendedLifetime((languagePickerTarget, noteLanguageTarget, templateTarget, recentTarget, peopleTarget)) { alert.runModal() }
+        recall?.stop()
         let inPerson = inPersonBox.state == .on
+        if allowLater, response == .alertThirdButtonReturn {
+            // Same as Skip for what was typed in Quick Notes; nothing else on the form is kept.
+            keepTypedPeople(typedOthers, for: url, config: config)
+            return SpeakersAnswer(inPerson: false, later: AskLaterChoice.menu[max(0, laterPopup.indexOfSelectedItem)])
+        }
         guard response == .alertFirstButtonReturn else {
             // Skipped: what the owner typed in Quick Notes during the recording is still their answer.
             keepTypedPeople(typedOthers, for: url, config: config)
-            return false
+            return SpeakersAnswer()
         }
 
         let recordingsDir = folderProvider()
@@ -1150,19 +1892,33 @@ final class MeetingCaptureController: ObservableObject {
         let noteChoice = userChangedNoteLanguage
             ? noteChoices[max(0, noteLanguagePopup.indexOfSelectedItem)].value : nil
         // The preselected row counts as a choice (#6667): an untouched sheet saves Auto, not the Settings value.
-        let templateChoice = StopSheetTemplate.valueToSave(
-            choices: templateChoices, selectedIndex: templatePopup.indexOfSelectedItem)
-        // Only a pick the owner clicked is remembered (never the untouched preselection).
+        // (A late form saves a template only when it was clicked: an untouched sheet must not overwrite the
+        // template chosen at the recording with Auto.)
+        // With `summarise.untouched_sheet_auto` on, the "Default from Settings" row writes the Settings template
+        // itself (a recording with nothing saved follows Auto then); off, the row saves nothing, as before.
+        let templateChoice = late && !userChangedTemplate ? nil : StopSheetTemplate.valueToSave(
+            choices: templateChoices, selectedIndex: templatePopup.indexOfSelectedItem,
+            config: config, folder: templateFolder)
+        // Only a pick the owner clicked is remembered (never the untouched preselection); the Settings row
+        // forgets the folder's pick, whatever it saves.
         if userChangedTemplate {
             UserDefaults.standard.set(
-                StopSheetTemplate.remembering(templateChoice, folder: templateFolder, in: templatePicks),
+                StopSheetTemplate.remembering(
+                    StopSheetTemplate.valueToSave(choices: templateChoices, selectedIndex: templatePopup.indexOfSelectedItem),
+                    folder: templateFolder, in: templatePicks),
                 forKey: Self.templatePicksKey)
         }
         // One sidecar carries the spoken language, the note language and the summary
         // template (#2940); any may be absent. Nothing clicked = no file, as before.
-        if !spokenCode.isEmpty || noteChoice != nil || templateChoice != nil {
+        // A click on "Default from Settings" is recorded as such (additive `summary_template_settings_row`), so the
+        // Settings hint does not count that recording as one nobody picked a template for (#6667).
+        let settingsRowPick = userChangedTemplate
+            && StopSheetTemplate.isSettingsRow(choices: templateChoices, selectedIndex: templatePopup.indexOfSelectedItem)
+        if !spokenCode.isEmpty || noteChoice != nil || templateChoice != nil || settingsRowPick {
             do {
-                try LanguageOverride(code: spokenCode, noteLanguage: noteChoice, template: templateChoice)
+                let answer = LanguageOverride(code: spokenCode, noteLanguage: noteChoice, template: templateChoice,
+                                              settingsRow: settingsRowPick ? true : nil)
+                try (late ? LateAnswer.merged(existing: savedLanguage, answer: answer) : answer)
                     .save(workDir: workDir, base: base)
                 log("Language confirmed for \(url.lastPathComponent): spoken \(spokenCode.isEmpty ? "unchanged" : spokenCode), notes \(noteChoice ?? "per Settings"), template \(templateChoice ?? "per Settings")")
             } catch {
@@ -1180,20 +1936,88 @@ final class MeetingCaptureController: ObservableObject {
         if !rest.isEmpty { parts.append("Other participants: \(rest)") }
         let hints = SpeakerHints(
             count: Int(count.stringValue.trimmingCharacters(in: .whitespaces)),
-            participants: parts.isEmpty ? nil : parts.joined(separator: ". "),
+            // A late form that left the role, the others and the in-person box as it opened leaves the saved line
+            // alone (it may hold wording the fields cannot show); only an edit rebuilds it.
+            participants: (parts.isEmpty || (saved != nil && !LateAnswer.participantsEdited(
+                openedRole: suggested.role ?? "", openedOthers: suggested.others,
+                openedInPerson: saved?.capture == SpeakerHints.inPersonCapture,
+                role: role, others: rest, inPerson: inPerson))) ? nil : parts.joined(separator: ". "),
             terms: Vocabulary.normalisedTerms([meetingTerms.stringValue]),
             capture: inPerson ? SpeakerHints.inPersonCapture : nil)
-        guard !hints.isEmpty else { return inPerson }
+        guard !hints.isEmpty else { return SpeakersAnswer(inPerson: inPerson) }
 
         do {
-            try hints.save(workDir: workDir, base: base)
+            try (late ? LateAnswer.merged(existing: savedHints, answer: hints) : hints).save(workDir: workDir, base: base)
             // Counts only: the participants line holds names, employers and roles.
             log("Speakers noted for \(url.lastPathComponent): "
                 + [hints.count.map { "\($0) people" }, hints.participants.map { _ in "participants given" }].compactMap { $0 }.joined(separator: "; "))
         } catch {
             log("Could not save the speakers for \(url.lastPathComponent): \(error.localizedDescription)")
         }
-        return inPerson
+        return SpeakersAnswer(inPerson: inPerson)
+    }
+
+    // MARK: Ask Me Later and the dropped-file question (`AskLaterPolicy`, `DroppedFileSheet`)
+
+    /// Every take the recorder saves (one, or both halves of a split) is marked as already offered, whatever a
+    /// calendar match or the split named it: the dropped-file question is for files that did not come from here.
+    // Not private: also called by `MeetingCaptureController+DayMap.swift`.
+    func markRecorderTakes(_ urls: [URL], config: Config) {
+        let workDir = Config.resolvePath(config.workDir)
+        for url in urls {
+            let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
+            DroppedFileSheet.markRecorderTake(
+                workDir: workDir, base: base, enabled: config.notes.askParticipantsForDroppedFiles)
+        }
+    }
+
+    /// #4039: the input a SINGLE saved take ended on, only when it differs from the one it started on (a take that
+    /// came back to its first input after every one was silent has nothing to say). Never written for the halves of
+    /// a split: which half the switch fell in is not known. Called before `finalizeDeferred` hands the file on.
+    private func writeInputSidecar(for url: URL, config: Config) {
+        guard let m = micSwitched, m.first != m.current else { return }
+        let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
+        do {
+            try RecordingInput(inputName: m.current, startedOn: m.first, switched: true, manual: m.manual)
+                .save(workDir: Config.resolvePath(config.workDir), base: base)
+        } catch { log("Could not record the microphone used for \(url.lastPathComponent): \(error.localizedDescription)") }
+    }
+
+    /// Write the "ask again" entry for a recording that was just handed to the pipeline without names. The file
+    /// is keyed by base like the other sidecars, so a calendar rename (`CalendarMatch.moveSidecars`) carries it.
+    private func scheduleAskLater(url: URL, choice: AskLaterChoice, meetingStart: Date?, config: Config) {
+        let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
+        let entry = AskLaterPolicy.start(base: base, choice: choice, now: Date(), meetingStart: meetingStart)
+        do {
+            try AskLaterPolicy.save(entry, workDir: Config.resolvePath(config.workDir))
+            log("Names to be asked again for \(url.lastPathComponent): \(choice.title.lowercased())")
+            onAskLaterSaved?()
+        } catch {
+            log("Could not save the ask-later note for \(url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    /// The same form for a recording that already went through the pipeline (an "Ask Me Later" reminder) or a
+    /// file that is about to (the dropped-file question). Modal like the stop question, so it never opens over a
+    /// recording or another question (`ownerBusy`); the caller applies what changed (`LateAnswer`).
+    /// Returns false when it could not open.
+    @discardableResult
+    func askNames(for url: URL, heading: String, prefilled: DroppedFileSheet.Prefill? = nil, informative: String? = nil) -> Bool {
+        guard !namesFormsHeld else { return false }   // a recording, a question, or the day map's window (`+DayMap`)
+        stopQuestionOpen = true
+        defer { stopQuestionOpen = false }
+        let config = configProvider()
+        let workDir = Config.resolvePath(config.workDir)
+        let base = DistavoState.baseFor(recordingsDir: folderProvider(), path: url)
+        let savedHints = SpeakerHints.load(workDir: workDir, base: base)
+        // Whether the other side was heard is not known any more: never claim it was not. The in-person box is
+        // shown only for a recording already saved as in person.
+        _ = askSpeakersAnswer(for: url, config: config, detection: nil,
+                              systemAudioHeard: savedHints?.capture != SpeakerHints.inPersonCapture, heading: heading,
+                              prefilled: prefilled, informative: informative, savedHints: savedHints,
+                              savedLanguage: LanguageOverride.load(workDir: workDir, base: base), late: true,
+                              recallFor: { RecallAidsPanel.make(recording: url, workDir: workDir, base: base, formHeight: $0) })
+        return true
     }
 
     /// One-time, plain-language explanation before any system prompt appears.

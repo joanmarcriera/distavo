@@ -78,14 +78,16 @@ public struct WhisperXClient {
             filename: wavURL.lastPathComponent, mimeType: "audio/wav", fileData: audio)
 
         let (data, response): (Data, URLResponse)
+        let began = Date()
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw WhisperXError(NetworkScope.friendlyError(
-                error, service: "WhisperX", url: config.whisperxURL))
+            throw ServerFailure.transportError(error, service: "WhisperX", url: config.whisperxURL,
+                                                  elapsed: Date().timeIntervalSince(began)) { WhisperXError($0) }
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw WhisperXError("WhisperX request failed: HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+            throw ServerFailure.statusError(code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                                            service: "WhisperX") { WhisperXError($0) }
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WhisperXError("WhisperX returned non-object JSON")

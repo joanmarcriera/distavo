@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import DistavoCore
 
 /// The MenuBarExtra menu contents. One Button per item, matching the Python
 /// rumps menu. "Support Distavo…" is present only when the donate link is set
@@ -17,11 +18,28 @@ struct StatusMenu: View {
         self.meetingDetection = controller.meetingDetection
     }
 
+    /// " · day · 2 sessions" on the Stop item while a day recording runs; empty otherwise and in other editions.
+    private var dayLabel: String {
+        #if EDITION_DIRECT
+        return capture.dayModeLabel.map { " · \($0)" } ?? ""
+        #else
+        return ""
+        #endif
+    }
+
     var body: some View {
         Text(controller.status)
         if let error = controller.lastError {
             Text("⚠︎ \(error)")
         }
+        // Finished 16-bit recordings could be stored smaller (#6670): a passive suggestion, never a dialog, hidden while
+        // a recording or a question is open.
+        if let n = controller.compactionOffer, !capture.ownerBusy {
+            Button("Make \(n) recording\(n == 1 ? "" : "s") smaller…") { controller.showCompactionSettings() }
+            Button("Hide this suggestion") { controller.dismissCompactionOffer() }
+        }
+        // Under 25 GB free on the recordings volume (#6670); read at most once a minute, hidden otherwise.
+        if let line = controller.lowDiskLine { Text("⚠︎ \(line)") }
         // Read from the .failed markers on disk, so recordings that failed in an
         // earlier run stay visible instead of silently never producing a note.
         if !controller.failedRecordings.isEmpty {
@@ -72,11 +90,27 @@ struct StatusMenu: View {
                 Button("● Record this call") { meetingDetection.accept() }
                 Button("Not now") { meetingDetection.decline() }
             }
+            if let now = controller.scheduleMenuNow, !capture.isRecording {
+                // Scheduled recording: the meeting on now that was reminded (or could not be, notifications off).
+                // A String first, never a literal: the calendar title is untrusted and must not be markdown.
+                let label = "Now: " + now.safeTitle + " — Record"
+                Button(label) { controller.recordScheduledFromMenu(occurrence: now.occurrenceKey) }
+            }
             Button(capture.isRecording
-                   ? "⏹ Stop recording (\(capture.elapsedLabel)\(capture.silenceNotice.map { " · \($0)" } ?? ""))"
+                   ? "⏹ Stop recording (\(capture.elapsedLabel)\(capture.silenceNotice.map { " · \($0)" } ?? "")\(dayLabel))"
                    : "● Record meeting (system audio + mic)") {
                 capture.toggle()
             }
+            #if EDITION_DIRECT
+            // Day mode (docs/day-mode.md): only on a Mac its owner allowed it on (Settings > Recording).
+            if capture.dayModeAllowed, !capture.isRecording {
+                Menu("Record the Day") {
+                    ForEach(DayModeLength.allCases, id: \.self) { length in
+                        Button(length.menuTitle) { capture.startDay(length) }
+                    }
+                }
+            }
+            #endif
             if capture.isRecording, let input = capture.liveInputName {
                 Text("🎙 \(input)")   // #4039: the input actually recorded, live
             }
@@ -89,13 +123,24 @@ struct StatusMenu: View {
                 // Vikunja #2068: a take started by mistake — stop, delete, never transcribe.
                 Button("✕ Stop and delete recording") { capture.discard() }
                 Button("Quick Notes…") { capture.showQuickNotes() }   // #2949
+                if capture.liveAssistEnabled, dayLabel.isEmpty {   // never in day mode: no session to show
+                    Button("Live Assist…") { capture.showLiveAssist() }   // docs/live-assist.md
+                }
                 Button("Mark Key Moment") { capture.markKeyMoment() }   // #2950
+                if capture.newMeetingMarkerAvailable {   // #6668: off by default; never in day mode
+                    Button(NewMeetingMarks.markTitle) { capture.markNewMeeting() }
+                }
+                // Also after the option was switched off mid-recording: the marks already set stay and can be taken back.
+                if let remove = NewMeetingMarks.removeTitle(count: capture.newMeetingMarkCount) {
+                    Button(remove) { capture.removeLastNewMeetingMark() }
+                }
             }
         }
 
         Button("Process now") { controller.processNow() }
         Button("Processing Queue…") { controller.showProcessingQueue() }
         Button("Process a recording with…") { controller.processRecordingWith() }
+        if controller.namesNeeded > 0 { Button(AskLaterPolicy.menuTitle(count: controller.namesNeeded)) { controller.askNamesForOldest() } }   // Ask Me Later, used up
 
         Divider()
 
@@ -103,6 +148,8 @@ struct StatusMenu: View {
         // transcript, rename speakers, compare, ask, search) lives in the Notes
         // window, on the note selected there.
         Button("Notes…") { controller.showNotes() }
+        if controller.scheduleMenuVisible { Button("Today's Meetings…") { controller.showTodaysMeetings() } }   // scheduled recording
+        if controller.dayMapAvailable { Button("Day Map…") { controller.showDayMap() } }   // day map: only with the option on and a cut day
         Button("Open last note") { controller.openLastNote() }
             .disabled(!controller.hasLastNote)
         Button("Open Action Items…") { controller.showActionItems() }
@@ -152,6 +199,9 @@ struct StatusMenu: View {
         Button("Settings…") { controller.showSettings() }
 
         Menu("Help") {
+            Button("Take the Tour…") { controller.showTour() }
+            Button("What's New in This Version…") { controller.showWhatsNew() }
+            Divider()
             Text("Drop or sync recordings into your watch folder — Distavo turns each new one into a Markdown note.")
             Text("Supported: wav, m4a, mp3, opus, ogg, flac, aac, mov, mp4, m4v (not mkv/webm).")
             Divider()

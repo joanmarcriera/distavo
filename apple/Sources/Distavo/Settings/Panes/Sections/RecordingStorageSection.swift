@@ -2,9 +2,9 @@ import SwiftUI
 import DistavoCore
 
 /// Recording pane, "Recording size" section (Vikunja #6670): the built-in recorder writes Float32 stereo
-/// at 48 kHz, 1.4 GB per hour. A picker offers the 16-bit compact format (half the size), and a read-only
+/// at 48 kHz, 1.4 GB per hour. A picker offers the 16-bit compact format (half the size, the default) or full quality, and a read-only
 /// line shows how big the recordings folder is and how much room the disk has left, with a caption once
-/// there is less than 25 GB. The default stays full quality; nothing changes until the user picks Compact.
+/// there is less than 25 GB. Compact (16-bit) is the default since 1.24; a user who picks Full quality keeps it (`storage_format_chosen`).
 ///
 /// Shown only where the built-in recorder exists (the same guard as the other recorder sections).
 ///
@@ -31,12 +31,14 @@ struct RecordingStorageSection: View {
     var body: some View {
         if MeetingCaptureController.isSupported {
             Section("Recording size") {
-                Picker("Recording format", selection: $model.draft.recording.storageFormat) {
+                Picker("Recording format", selection: Binding(
+                    get: { model.draft.recording.storageFormat },
+                    set: { model.draft.recording.chooseStorageFormat($0) })) {
                     ForEach(RecordingStorageFormat.allCases, id: \.self) { format in
                         Text(format.displayName).tag(format)
                     }
                 }
-                .withHelp("Compact stores the recording as 16-bit audio instead of 32-bit float, half the size. 16-bit loses nothing the transcription engines can hear: speech sits far above its quantisation noise, and the engines convert the audio to 16 kHz mono anyway. The two channels are kept either way (left = you, right = the call), so speakers are still told apart. Applies to new recordings; existing ones are not changed.")
+                .withHelp("Compact (the default) stores the recording as 16-bit audio instead of 32-bit float, half the size. 16-bit loses nothing the transcription engines can hear: speech sits far above its quantisation noise, and the engines convert the audio to 16 kHz mono anyway. The two channels are kept either way (left = you, right = the call), so speakers are still told apart. Applies to new recordings; existing ones are not changed.")
                 if let usage {
                     Text(RecordingStorage.summary(folder: usage.folder, freeBytes: usage.freeBytes))
                         .font(.callout)

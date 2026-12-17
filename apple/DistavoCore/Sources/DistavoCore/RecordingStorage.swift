@@ -87,6 +87,16 @@ public enum RecordingStorage {
         }
     }
 
+    /// The one menu line shown while the recordings volume has under `lowSpaceBytes` free ("Low disk space:
+    /// 3.4 GB free"), `nil` otherwise and when the volume could not be read (a read problem is not a warning).
+    /// Decimal GB, rounded DOWN so the line never promises room that is not there; one decimal under 10 GB.
+    public static func lowDiskMenuLine(freeBytes: Int64?) -> String? {
+        guard let free = freeBytes, free >= 0, isLowOnSpace(freeBytes: free) else { return nil }
+        let tenths = free / 100_000_000          // 0.1 GB steps
+        let figure = tenths >= 100 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)"
+        return "Low disk space: \(figure) GB free"
+    }
+
     // MARK: helpers
 
     private static func nearestExistingAncestor(of url: URL) -> URL {

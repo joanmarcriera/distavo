@@ -261,9 +261,14 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
     /// while recording. The default combination is ⌃⌥⌘R.
     public var recordHotkeyEnabled: Bool
     public var recordHotkey: HotkeySpec
-    /// On-disk format of the built-in recorder's WAV (Vikunja #6670, `RecordingStorageFormat`). Full (Float32)
-    /// for any config predating the key and for fresh installs: smaller files are opt-in.
+    /// On-disk format of the built-in recorder's WAV (Vikunja #6670, `RecordingStorageFormat`). 16-bit
+    /// (half the size) is the default for fresh installs and for every config that never CHOSE Float32
+    /// (owner's decision of 2026-12-06): see `storageFormatChosen`.
     public var storageFormat: RecordingStorageFormat
+    /// True once the owner picked a format in Settings (`chooseStorageFormat`). Releases 1.21 to 1.23 saved the
+    /// then default (`"full"`) into every config, so a stored `"full"` alone is not a choice: it decodes to
+    /// 16-bit unless this is true. Only the Settings picker sets it.
+    public var storageFormatChosen: Bool
     /// Stop a built-in recording after this many hours (`RecordingDurationCap`); 0 = no limit. 8 for any
     /// config predating the key and for fresh installs: it is a safety net for a forgotten Stop.
     public var maxDurationHours: Int
@@ -276,6 +281,40 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
     /// predating the key and for fresh installs (inert-until-switched-on rule): with it off nothing is asked
     /// and the stop path is exactly as before.
     public var askTwoMeetings: Bool
+    /// "Ask Me Later" on the end-of-recording question (`AskLaterPolicy`, #4020): a third button that processes the
+    /// recording at once without names and asks again later. Off for any config predating the key and for fresh
+    /// installs; with it off the question has exactly its two buttons and nothing is scheduled.
+    public var askLater: Bool
+    /// Offer a line the owner can paste into the call chat when a recording starts (`RecordingNotice`). Off for any
+    /// config predating the key and for fresh installs; with it off nothing is offered and the start path is as before.
+    public var noticeEnabled: Bool
+    /// The owner's own wording ("" = the built-in text in the call's language, en/ca/es).
+    public var noticeText: String
+    /// "Mark New Meeting" while recording (`NewMeetingMarks`, #6668): a menu item that marks where the next
+    /// meeting began without stopping the recorder; at Stop the take is cut at the marks. Off for any config
+    /// predating the key and for fresh installs; with it off there is no menu item, hotkey or cut.
+    public var newMeetingMarker: Bool
+    /// Its own global hotkey (needs `newMeetingMarker`). Off by default, also for fresh installs; only active
+    /// while a recording runs, like the key-moment hotkey.
+    public var newMeetingHotkeyEnabled: Bool
+    public var newMeetingHotkey: HotkeySpec
+    /// The day map (`DayMap`): at Stop a recording of an hour or more is shown as its conversations, solo
+    /// talk and silence, and can be cut into one recording per conversation plus a day log. Replaces "Was this
+    /// two meetings?" for such a take. Off for any config predating the key and for fresh installs; with it
+    /// off there is no window, no cut, no sidecar and no log line.
+    public var dayMap: Bool
+    /// Apply the proposed day map by itself when nobody was there to answer (length limit, silence stop,
+    /// `endOnSleep`), and only where every cut falls in a quiet minute. Needs `dayMap`. Off everywhere.
+    public var dayMapUnattended: Bool
+    /// End a recording by itself when the Mac sleeps, after the screen has been locked for five minutes, and
+    /// at midnight. Off for any config predating the key and for fresh installs.
+    public var endOnSleep: Bool
+
+    /// The Settings picker's setter: records that the owner chose, so a chosen Full survives a save and a load.
+    public mutating func chooseStorageFormat(_ format: RecordingStorageFormat) {
+        storageFormat = format
+        storageFormatChosen = true
+    }
 
     public static let clipSecondsRange = 0...600
     public static let unansweredNoticesRange = 0...20
@@ -286,13 +325,33 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
                 micAutoSwitch: Bool = false,
                 recordHotkeyEnabled: Bool = false,
                 recordHotkey: HotkeySpec = .recordDefault,
-                storageFormat: RecordingStorageFormat = .full,
+                storageFormat: RecordingStorageFormat = .int16,
+                storageFormatChosen: Bool = false,
                 maxDurationHours: Int = RecordingDurationCap.defaultHours,
                 stopAfterUnansweredNotices: Int = 0,
-                askTwoMeetings: Bool = false) {
+                askTwoMeetings: Bool = false,
+                askLater: Bool = false,
+                noticeEnabled: Bool = false,
+                noticeText: String = "",
+                newMeetingMarker: Bool = false,
+                newMeetingHotkeyEnabled: Bool = false,
+                newMeetingHotkey: HotkeySpec = .newMeetingDefault,
+                dayMap: Bool = false,
+                dayMapUnattended: Bool = false,
+                endOnSleep: Bool = false) {
+        self.dayMap = dayMap
+        self.dayMapUnattended = dayMapUnattended
+        self.endOnSleep = endOnSleep
+        self.newMeetingMarker = newMeetingMarker
+        self.newMeetingHotkeyEnabled = newMeetingHotkeyEnabled
+        self.newMeetingHotkey = newMeetingHotkey
+        self.noticeEnabled = noticeEnabled
+        self.noticeText = noticeText
         self.askTwoMeetings = askTwoMeetings
+        self.askLater = askLater
         self.stopAfterUnansweredNotices = Self.clampNotices(stopAfterUnansweredNotices)
         self.storageFormat = storageFormat
+        self.storageFormatChosen = storageFormatChosen
         self.maxDurationHours = RecordingDurationCap.clamp(maxDurationHours)
         self.micAutoSwitch = micAutoSwitch
         self.recordHotkeyEnabled = recordHotkeyEnabled
@@ -312,9 +371,19 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
         case recordHotkeyEnabled = "record_hotkey_enabled"
         case recordHotkey = "record_hotkey"
         case storageFormat = "storage_format"
+        case storageFormatChosen = "storage_format_chosen"
         case maxDurationHours = "max_duration_hours"
         case stopAfterUnansweredNotices = "stop_after_unanswered_notices"
         case askTwoMeetings = "ask_two_meetings"
+        case askLater = "ask_later"
+        case noticeEnabled = "notice_enabled"
+        case noticeText = "notice_text"
+        case newMeetingMarker = "new_meeting_marker"
+        case newMeetingHotkeyEnabled = "new_meeting_hotkey_enabled"
+        case newMeetingHotkey = "new_meeting_hotkey"
+        case dayMap = "day_map"
+        case dayMapUnattended = "day_map_unattended"
+        case endOnSleep = "end_on_sleep"
     }
 
     public init(from decoder: Decoder) throws {
@@ -330,13 +399,26 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
         recordHotkeyEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .recordHotkeyEnabled)).flatMap { $0 } ?? d.recordHotkeyEnabled
         let rspec = (try? c.decodeIfPresent(HotkeySpec.self, forKey: .recordHotkey)).flatMap { $0 }
         recordHotkey = (rspec?.isValid == true ? rspec : nil) ?? d.recordHotkey
-        storageFormat = (try? c.decodeIfPresent(String.self, forKey: .storageFormat)).flatMap { $0 }
-            .flatMap(RecordingStorageFormat.init(rawValue:)) ?? d.storageFormat
+        storageFormatChosen = (try? c.decodeIfPresent(Bool.self, forKey: .storageFormatChosen)).flatMap { $0 } ?? false
+        let stored = (try? c.decodeIfPresent(String.self, forKey: .storageFormat)).flatMap { $0 }
+            .flatMap(RecordingStorageFormat.init(rawValue:))
+        // Not chosen: whatever was stored (a saved default) gives way to the current default, 16-bit.
+        storageFormat = storageFormatChosen ? (stored ?? d.storageFormat) : d.storageFormat
         maxDurationHours = RecordingDurationCap.clamp(
             (try? c.decodeIfPresent(Int.self, forKey: .maxDurationHours)).flatMap { $0 } ?? d.maxDurationHours)
         stopAfterUnansweredNotices = Self.clampNotices(
             (try? c.decodeIfPresent(Int.self, forKey: .stopAfterUnansweredNotices)).flatMap { $0 } ?? d.stopAfterUnansweredNotices)
         askTwoMeetings = (try? c.decodeIfPresent(Bool.self, forKey: .askTwoMeetings)).flatMap { $0 } ?? d.askTwoMeetings
+        askLater = (try? c.decodeIfPresent(Bool.self, forKey: .askLater)).flatMap { $0 } ?? d.askLater
+        noticeEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .noticeEnabled)).flatMap { $0 } ?? d.noticeEnabled
+        noticeText = (try? c.decodeIfPresent(String.self, forKey: .noticeText)).flatMap { $0 } ?? d.noticeText
+        newMeetingMarker = (try? c.decodeIfPresent(Bool.self, forKey: .newMeetingMarker)).flatMap { $0 } ?? d.newMeetingMarker
+        newMeetingHotkeyEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .newMeetingHotkeyEnabled)).flatMap { $0 } ?? d.newMeetingHotkeyEnabled
+        let nspec = (try? c.decodeIfPresent(HotkeySpec.self, forKey: .newMeetingHotkey)).flatMap { $0 }
+        newMeetingHotkey = (nspec?.isValid == true ? nspec : nil) ?? d.newMeetingHotkey
+        dayMap = (try? c.decodeIfPresent(Bool.self, forKey: .dayMap)).flatMap { $0 } ?? d.dayMap
+        dayMapUnattended = (try? c.decodeIfPresent(Bool.self, forKey: .dayMapUnattended)).flatMap { $0 } ?? d.dayMapUnattended
+        endOnSleep = (try? c.decodeIfPresent(Bool.self, forKey: .endOnSleep)).flatMap { $0 } ?? d.endOnSleep
     }
 
     static func clampNotices(_ n: Int) -> Int {
@@ -351,6 +433,20 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
         if !recordHotkey.isValid { return "The record shortcut needs \u{2303}, \u{2325} or \u{2318}." }
         if bookmarkHotkeyEnabled, bookmarkHotkey == recordHotkey {
             return "The record shortcut \(recordHotkey.displayName) is also the key-moment shortcut. Choose a different combination."
+        }
+        return nil
+    }
+
+    /// Why the new-meeting shortcut cannot be used right now, or nil: the same combination must not be bound to
+    /// another of Distavo's shortcuts (the second registration would fail silently).
+    public var newMeetingHotkeyProblem: String? {
+        guard newMeetingMarker, newMeetingHotkeyEnabled else { return nil }
+        if !newMeetingHotkey.isValid { return "The new-meeting shortcut needs \u{2303}, \u{2325} or \u{2318}." }
+        if bookmarkHotkeyEnabled, bookmarkHotkey == newMeetingHotkey {
+            return "The new-meeting shortcut \(newMeetingHotkey.displayName) is also the key-moment shortcut. Choose a different combination."
+        }
+        if recordHotkeyEnabled, recordHotkey == newMeetingHotkey {
+            return "The new-meeting shortcut \(newMeetingHotkey.displayName) is also the record shortcut. Choose a different combination."
         }
         return nil
     }
@@ -372,6 +468,8 @@ public struct HotkeySpec: Codable, Equatable, Sendable {
     public static let `default` = HotkeySpec(keyCode: 46, modifiers: control | option | cmd)
     /// ⌃⌥⌘R (kVK_ANSI_R = 15): the record start/stop shortcut (#4001).
     public static let recordDefault = HotkeySpec(keyCode: 15, modifiers: control | option | cmd)
+    /// ⌃⌥⌘N (kVK_ANSI_N = 45): the new-meeting marker shortcut (#6668).
+    public static let newMeetingDefault = HotkeySpec(keyCode: 45, modifiers: control | option | cmd)
 
     public init(keyCode: Int, modifiers: Int) { self.keyCode = keyCode; self.modifiers = modifiers }
 

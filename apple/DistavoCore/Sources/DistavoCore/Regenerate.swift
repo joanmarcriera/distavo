@@ -113,29 +113,41 @@ extension Pipeline {
     }
 
     /// The summary template (#2940) a regenerate run uses: the explicit choice
-    /// (`"none"` = standard notes), or - when nothing was chosen or the id does
-    /// not resolve - whatever the normal resolution picks for that recording
-    /// (recording sidecar > recordings subfolder > Settings), so regenerating
-    /// without a template choice keeps the note's shape.
+    /// (`"none"` = standard notes), or, when nothing was chosen, the recording's own pick (its sidecar), or the
+    /// template recorded for that note (`TemplateRecord.resolved`), so regenerating keeps the note's shape even
+    /// after Settings or `untouched_sheet_auto` changed; only a note with no record (processed before the
+    /// record existed, or with no template named) is resolved afresh (recording sidecar > recordings subfolder
+    /// > Settings), as before. An explicit "auto" or an id that does not resolve is resolved afresh too.
     static func regenerateTemplate(
         options: RegenerateOptions, config: Config, workDir: URL, sourceBase: String, sourcePath: URL?,
         participants: String? = nil, transcript: String = ""
-    ) -> (template: SummaryTemplate?, note: String?) {
+    ) -> SummaryTemplateCatalog.Resolution {
         let chosen = options.templateID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if chosen.lowercased() == SummaryTemplateCatalog.noneID {
-            return (config.summarise.neutralDefault ? SummaryTemplateCatalog.neutralDefault : nil, nil)   // #6666
+            return .init(template: config.summarise.neutralDefault ? SummaryTemplateCatalog.neutralDefault : nil, note: nil,   // #6666
+                         requestedID: SummaryTemplateCatalog.noneID, source: .recording)
         }
         if !chosen.isEmpty, chosen.lowercased() != SummaryTemplateCatalog.autoID,
-           let t = SummaryTemplateCatalog.template(id: chosen, config: config) { return (t, nil) }
+           let t = SummaryTemplateCatalog.template(id: chosen, config: config) {
+            return .init(template: t, note: nil, requestedID: chosen.lowercased(), source: .recording)
+        }
+        let sidecar = LanguageOverride.load(workDir: workDir, base: sourceBase)
+        // No explicit choice and no pick of its own for this recording: keep what the note was written with.
+        if chosen.isEmpty, sidecar?.template == nil, let record = TemplateRecord.load(workDir: workDir, base: sourceBase),
+           let resolved = record.resolved, let t = SummaryTemplateCatalog.template(id: resolved, config: config) {
+            return .init(template: t, note: nil, requestedID: record.requested,
+                         source: SummaryTemplateCatalog.Source(rawValue: record.source ?? "") ?? .settings)
+        }
         let folder = sourcePath.map {
             SummaryTemplateCatalog.folder(of: $0, in: Config.resolvePath(config.recordingsDir))
         } ?? ""
         // An explicit "auto" picks from the content whatever the settings say.
-        return SummaryTemplateCatalog.resolveWithReason(
+        return SummaryTemplateCatalog.resolution(
             config: config, folder: folder,
             sidecarID: chosen.lowercased() == SummaryTemplateCatalog.autoID
-                ? chosen : LanguageOverride.load(workDir: workDir, base: sourceBase)?.template,
-            participants: participants, transcript: transcript)
+                ? chosen : sidecar?.template,
+            participants: participants, transcript: transcript,
+            settingsRowPicked: LanguageOverride.pickedSettingsRow(workDir: workDir, base: sourceBase))
     }
 
     /// Regenerate the note for `base` from its cached transcript.
@@ -245,6 +257,11 @@ extension Pipeline {
             calendarAttendees: calendarAttendees)   // #2946
         if let note = resolvedTemplate.note { context.summaryNotes.append(note) }   // #3582
         if let note = SummaryTemplateCatalog.playbackNote(for: resolvedTemplate.template) { context.summaryNotes.append(note) }
+        if let note = RecordingInput.load(workDir: workDir, base: sourceBase)?.footerNote() { context.summaryNotes.append(note) }   // #4039
+        // Day map: a day log says which stretches of the day it holds; nothing without the sidecar.
+        if let note = DayLogRecord.load(workDir: workDir, base: sourceBase)?.footerNote() { context.summaryNotes.append(note) }
+        context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase,
+                                                       segments: TranscriptSegments.load(workDir: workDir, base: base)?.segments ?? [])
         context.pinOwnerName = cfg.summarise.nameCheck
         if case .ollama = target { context.verifySteps = cfg.summarise.verifySteps }   // D059
         // #4013: recompute the "stops mid-conversation" flag as processOne does. It needs the
@@ -360,12 +377,21 @@ extension Pipeline {
             }
             rememberTitle(noteMeta, config: cfg, workDir: workDir, base: base, calendar: calendarMatch)   // #2954, #2946
             state.markDone(base)
+            // The template this note now has, in the log and in the record (read-modify-write: the language stays).
+            if !base.contains("@") {
+                TranscriptMeta.storeTemplate(TemplateRecord(resolvedTemplate), workDir: workDir, base: base, onlyIfPresent: true)
+            }
             let kept = backup.map { "; previous version kept as \($0.lastPathComponent)" } ?? ""
-            return ProcessResult(status: .done, base: base, message: "note regenerated\(kept)",
-                                 notePath: notePath, transcriptPath: transcriptPath)
+            var done = ProcessResult(status: .done, base: base, message: "note regenerated\(kept)",
+                                     notePath: notePath, transcriptPath: transcriptPath)
+            done.templateLine = StopSheetTemplate.logLine(base: base, template: resolvedTemplate.template, autoNote: resolvedTemplate.note)
+            return done
         } catch let retry as RetryableDependencyError {
             return ProcessResult(status: .deferredNeedLocal, base: base,
                                  message: "\(retry.message) — the note was left as it is; try again later")
+        } catch is CancellationError {
+            // A pause or quit while the model was working: not an error, and never the raw error text.
+            return ProcessResult(status: .skipped, base: base, message: "Cancelled — the note was left as it is")
         } catch {
             return ProcessResult(status: .failed, base: base,
                                  message: "\(cleanMessage(error)) — the note was left as it is")

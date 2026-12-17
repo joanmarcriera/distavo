@@ -346,6 +346,11 @@ public enum DistavoState {
             write("processing\n\(pid)\n", marker(base, "processing"))
         }
 
+        /// When `base`'s `.processing` marker was written, or nil (not being processed).
+        public func processingStartedAt(_ base: String) -> Date? {
+            (try? fm.attributesOfItem(atPath: marker(base, "processing").path))?[.modificationDate] as? Date
+        }
+
         /// The pid recorded in `base`'s `.processing` marker, or nil (no marker, or one from an older build).
         public func processingOwner(_ base: String) -> Int32? {
             guard let text = try? String(contentsOf: marker(base, "processing"), encoding: .utf8) else { return nil }

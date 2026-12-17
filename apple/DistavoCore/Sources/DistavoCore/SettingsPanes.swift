@@ -51,7 +51,11 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
                     "open note", "open transcript", "retry", "bigger", "meeting detection", "detect", "call",
                     "zoom", "teams", "facetime", "snooze",
                     "key moment", "bookmark", "marker", "hotkey", "shortcut", "clip", "export clip",
-                    "format", "size", "disk", "16-bit", "32-bit", "storage", "free space", "gigabytes"]
+                    "format", "size", "disk", "16-bit", "32-bit", "storage", "free space", "gigabytes",
+                    "live assist", "live text", "cue card", "catch me up", "ask about the call", "notice", "consent",
+                    "open question", "talk balance", "talk share", "monologue", "points to cover", "talking points", "checklist",
+                    "scheduled", "schedule", "calendar", "auto-record", "auto record", "digest", "morning", "remind", "overrun",
+                    "today's meetings", "new meeting", "back to back", "split", "mark new meeting"]
         case .transcription:
             return ["engine", "model", "whisper", "whisperx", "parakeet", "language", "spoken", "catalan",
                     "language pack", "speakers", "diarize", "download", "benchmark", "disk",
@@ -64,7 +68,10 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
                     "lecture", "custom template", "folder template", "headings", "sections",
                     "action items", "tasks", "decisions", "reminders", "checkbox", "todo",
                     "calendar", "event", "attendees", "rename", "meeting title",
-                    "obsidian", "frontmatter", "yaml", "tags", "title", "vault", "tracked terms", "keywords", "properties"]
+                    "obsidian", "frontmatter", "yaml", "tags", "title", "vault", "tracked terms", "keywords", "properties",
+                    "conversation", "statistics", "stats", "talk time", "talk share", "turns", "questions", "questions asked",
+                    "filler", "fillers", "pace", "words per minute", "interview debrief", "debrief",
+                    "points to cover", "talking points", "checklist", "quick notes"]
         case .summaries:
             return ["ollama", "backend", "server", "local", "apple intelligence", "on-device", "gemma",
                     "summary model", "bigger model", "fallback"]

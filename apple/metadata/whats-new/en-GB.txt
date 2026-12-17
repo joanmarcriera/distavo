@@ -1,3 +1,12 @@
-• Watching the folder is now a saved setting: Settings, General, "Watch the folder for new recordings". "Pause watching" in the menu is the same switch, so a pause stays in place after a restart. Process now, Retry and Shortcuts still work while it is off.
-• A pause chosen in the menu is no longer undone when the Settings window is saved or closed, and saving Settings while paused no longer starts processing.
-• Where remembered voices are available: a Voices window (Settings, Transcription, Review Voices) lists every remembered voice with a clip from each recent meeting. Confirm a guess, say "Not this person", rename a voice or join two into one, with one step of undo. Voices not yet named are listed too. No audio is stored; clips are played from your own recordings.
+• Scheduled recording: Distavo can read your calendar and remind you when a meeting starts, or start the recording for you. A morning notification says how many meetings you have, and Today's Meetings in the menu lets you choose for each one. Off until you switch it on in Settings, Recording.
+• Live assist, for English meetings on Apple silicon: while you record, a panel shows the call as text, brings up your own cue cards, gives a "Catch me up" of the last minutes and answers questions about the call so far with your own Ollama. It can pin the question you were just asked, show your share of the talking, and tick the points you wanted to cover in Quick Notes.
+• Two new note sections, worked out without a model: conversation statistics and questions asked (Settings, Notes).
+• Ask Me Later: after back-to-back calls the note is written at once and Distavo asks who was in the meeting later; your answer updates the note. It can also ask who is in a recording you drop into the folder.
+• Mark New Meeting: when one call runs straight into the next, mark the moment from the menu. On Stop the recording is cut at each mark and every part gets its own note and speakers.
+• Day map: stop a recording of an hour or more and see where the conversations were. Distavo proposes the cuts; you decide, and each conversation gets its own note. Off until you switch it on in Settings, Recording.
+• A silent microphone is reported a few seconds into the call, with the likely reason and buttons to open the right settings or switch input without stopping the recording.
+• Smaller recordings: new recordings are 16-bit, half the size of before (Full quality stays available in Settings, Recording). Finished 16-bit recordings can be stored in a smaller lossless format, and the menu says when the recordings disk is running low.
+• Safer recording: a recording stops and tells you if the disk no longer accepts audio, and will not start without room for it. A server that is away for a while makes a recording wait instead of fail.
+• Recordings that never got a template choice can use Auto instead of one fixed template (Settings, Notes, Templates).
+• A recording notice you can paste into the call chat when a recording starts.
+• A tour of the app and "What's New" after each update, both in the Help menu.

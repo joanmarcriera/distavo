@@ -339,7 +339,7 @@ public enum LedgerVerifier {
         }
     }
 
-    private static func isLedgerHeading(_ line: String) -> Bool {
+    static func isLedgerHeading(_ line: String) -> Bool {
         guard line.hasPrefix("#") else { return false }
         let t = line.drop(while: { $0 == "#" }).trimmingCharacters(in: CharacterSet(charactersIn: " *_:\t"))
         return t.lowercased() == "facts ledger"

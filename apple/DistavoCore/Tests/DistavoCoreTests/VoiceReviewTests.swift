@@ -18,6 +18,39 @@ final class VoiceReviewTests: XCTestCase {
         XCTAssertTrue(VoiceReview.topCandidates(in: TranscriptSegments(segments: turns("Anna", from: 0, count: 9, each: 20))).isEmpty)
     }
 
+    func testTheStretchesToPlayAreTalkNotSilence() {
+        typealias S = TranscriptSegments.Segment
+        func say(_ n: Int, _ word: String = "word") -> String { Array(repeating: word, count: n).joined(separator: " ") }
+        let silent = S(start: 0, end: 126, text: say(9, "hum"), speaker: "SPEAKER_00")     // the longest turn
+        let long = S(start: 200, end: 230, text: say(80, "long"), speaker: "SPEAKER_00")
+        let short = S(start: 300, end: 304, text: say(12, "short"), speaker: "SPEAKER_00")
+        let dense = S(start: 400, end: 420, text: say(70, "dense"), speaker: "SPEAKER_00")
+        let tiny = S(start: 500, end: 501, text: say(3, "tiny"), speaker: "SPEAKER_00")
+        let found = VoiceReview.stretches(of: [silent, long, short, dense, tiny])
+        XCTAssertEqual(found.map(\.start), [400, 200, 300], "fullest first, the silent turn never")
+        XCTAssertEqual(found[0].end, 400 + VoiceReview.sampleSeconds)
+        XCTAssertTrue(found[0].quote.hasPrefix("dense"))
+        // Nothing but sparse turns: the one with the most words, so there is always something to play.
+        XCTAssertEqual(VoiceReview.stretches(of: [S(start: 0, end: 50, text: "um", speaker: "A"), silent]).map(\.start), [0])
+        XCTAssertEqual(VoiceReview.stretches(of: [S(start: 0, end: 50, text: "um", speaker: "A"), silent])[0].quote.prefix(3), "hum")
+        XCTAssertTrue(VoiceReview.stretches(of: []).isEmpty)
+        let c = VoiceReview.candidates(in: TranscriptSegments(segments: [silent, long, short, dense]))
+        XCTAssertEqual(c.first?.sampleStart, 400)
+        XCTAssertEqual(c.first?.more.map(\.start), [200, 300])
+        XCTAssertEqual(c.first?.talkSeconds ?? 0, 30 + 4 + 20 + 6, accuracy: 1e-9, "126 s with 9 words is 6 s of talk")
+    }
+
+    func testTheVoiceWithTheMostTalkComesFirst() {
+        func occ(_ base: String, _ axis: Int, _ talk: Double) -> VoiceReview.Occurrence {
+            var e = [Float](repeating: 0, count: 4); e[axis] = 1
+            return .init(base: base, label: "SPEAKER_00", title: base, date: Date(timeIntervalSince1970: 0), sampleStart: 0,
+                         sampleEnd: 5, quote: "q", embedding: e, talkSeconds: talk)
+        }
+        let voices = VoiceReview.group([occ("a", 0, 60), occ("b", 0, 60), occ("c", 1, 900)], store: VoiceProfileStore(model: "m"))
+        XCTAssertEqual(voices.map(\.talkSeconds), [900, 120])
+        XCTAssertEqual(voices[0].occurrences[0].playable.count, 1)
+    }
+
     func testSeparatingMovesOneMeetingIntoItsOwnVoice() {
         func occ(_ base: String) -> VoiceReview.Occurrence {
             .init(base: base, label: "SPEAKER_00", title: base, date: Date(timeIntervalSince1970: 0),

@@ -8,7 +8,7 @@ struct RecordingPane: View {
 
     var body: some View {
         if MeetingCaptureController.isSupported {
-            Section("Meeting recorder") {
+            TourSection("Meeting recorder", anchor: "meeting-recorder") {
                 Toggle("Ask who was in the meeting when a recording stops",
                        isOn: $model.draft.askSpeakersOnStop)
                     .withHelp("After you stop the built-in recorder, Distavo asks how many people spoke, your role and who the others were, and hands that to the summariser so the notes name the speakers and the follow-up email is written from your side. Skip the question any time.")
@@ -72,6 +72,9 @@ struct RecordingPane: View {
         if MeetingCaptureController.isSupported { NewMeetingMarkerSection(model: model) }   // #6668
         if MeetingCaptureController.isSupported { DayMapSection(model: model) }   // day map
         if MeetingCaptureController.isSupported { LiveAssistSection(model: model) }   // docs/live-assist.md
+        #if EDITION_DIRECT
+        DayBoardSection(model: model)   // docs/day-board.md
+        #endif
 
         Section("Recordings") {
             Stepper("Ignore recordings shorter than \(model.draft.minRecordingSeconds) s",

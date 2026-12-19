@@ -28,7 +28,7 @@ struct ScheduledRecordingSection: View {
     }
 
     var body: some View {
-        Section("Scheduled recording") {
+        TourSection("Scheduled recording", anchor: "scheduled-recording") {
             Toggle("Offer to record my calendar meetings", isOn: schedule.enabled)
                 .withHelp("Looks at today's calendar for meetings with a call link (Meet, Teams, Zoom, Webex) or at least two attendees, and either reminds you when one starts or starts the recorder for you. Only events you organise or have accepted are used. Distavo only reads your calendar, and nothing leaves your Mac. macOS asks for permission the first time you press Allow calendar access.")
             if model.draft.schedule.enabled {

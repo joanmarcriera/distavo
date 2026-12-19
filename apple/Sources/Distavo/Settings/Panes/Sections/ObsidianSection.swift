@@ -16,7 +16,7 @@ struct ObsidianSection: View {
     }
 
     var body: some View {
-        Section("Obsidian & frontmatter") {
+        TourSection("Obsidian & frontmatter", anchor: "obsidian") {
             Toggle("Add frontmatter to notes", isOn: $model.draft.notes.frontmatter)
                 .withHelp("Starts every note with a small YAML block (date, title, attendees, tags, source recording, duration) that Obsidian shows as Properties and uses for search and tag lists. Turn this on if you keep your notes in Obsidian. If you regenerate a note, these keys are rewritten but any other keys you added to the block are kept.")
             Toggle("Suggest a title", isOn: $model.draft.notes.autoTitle)
@@ -63,6 +63,10 @@ struct ObsidianSection: View {
                 TextField("Sub-folder inside the vault (optional)", text: $model.draft.notes.vaultSubfolder)
                 SettingCaption("For example Meetings. Created if it does not exist.")
             }
+            Toggle("Keep a page for each day in the vault", isOn: $model.draft.notes.vaultDailyPage)
+                .disabled(model.draft.notes.vaultDir.isEmpty)
+                .withHelp("After each note is copied into the vault, Distavo keeps one page for that meeting’s day, “Distavo <date>.md” in the same folder: a list of the day’s meetings (time, link, title, first highlight) and the open tasks of those notes as plain lines with a link back. Only the part between the two Distavo markers is ever rewritten; anything you write above or below stays. If you already have a page of that name without markers, the block is added at its end. Needs a vault folder. Nothing leaves your Mac.")
+            SettingCaption("Writes “Distavo <date>.md” beside your copies: that day’s meetings and open tasks, between two markers. Your own text on the page is never touched.")
         }
     }
 }

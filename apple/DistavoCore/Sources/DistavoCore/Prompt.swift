@@ -300,7 +300,8 @@ public enum Prompt {
                              template: SummaryTemplate? = nil,
                              scratchpad: ScratchpadNotes? = nil,
                              truncated: Bool = false, pinOwnerName: Bool = false,
-                             verifySteps: Bool = false) -> String {
+                             verifySteps: Bool = false, ledgerRowCap: Int? = nil,
+                             ledgerless: Bool = false) -> String {
         let hint = participants?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let padBlock = scratchpad?.promptBlock() ?? ""
         let block = (pinOwnerName ? OwnerName.promptBlock(noteOwner) : "")   // "" unless on AND a real personal name
@@ -316,6 +317,9 @@ public enum Prompt {
         // A summary template (#2940) swaps the section list; nil leaves the
         // text, and so the whole prompt, byte-identical to before.
         if let template { base = template.apply(to: base, style: style) }
+        // The retry after a ledger that ate the whole answer (`SummaryCompleteness`); nil leaves the text untouched.
+        if ledgerless, style == .factsFirst { base = SummaryCompleteness.removeLedgerInstructions(base) }
+        else if let cap = ledgerRowCap, style == .factsFirst { base = SummaryCompleteness.capLedgerInstructions(base, rows: cap) }
         // The typed-notes block adds a Highlights section, so "exactly these
         // sections" must not contradict it (#2949); untouched without notes.
         if !padBlock.isEmpty {
@@ -337,12 +341,16 @@ public enum Prompt {
         // the instruction also opens the prompt and closes it after the transcript. English: untouched.
         let opening = languageLine.map { $0 + "\n\n" } ?? ""
         let closing = languageLine.map { "\nReminder: " + $0 + "\n" } ?? ""
+        // The capped-ledger retry repeats its request last (`SummaryCompleteness.capReminder`); nil = nothing added.
+        let ledgerClosing = style != .factsFirst ? ""
+            : ledgerless ? SummaryCompleteness.ledgerlessReminder()
+            : (ledgerRowCap.map { SummaryCompleteness.capReminder(rows: $0) } ?? "")
         return opening + (base
             .replacingOccurrences(of: "{note_owner}", with: noteOwner)
             .replacingOccurrences(of: "Known speaker label for the note owner: {user_speaker}.\n",
                                   with: "Known speaker label for the note owner: {user_speaker}.\n" + Self.literal(block))
             .replacingOccurrences(of: "{user_speaker}", with: userSpeaker)
-            .replacingOccurrences(of: "{transcript_text}", with: transcript)) + closing + instructionBlock
+            .replacingOccurrences(of: "{transcript_text}", with: transcript)) + closing + instructionBlock + ledgerClosing
     }
 
     /// Text the owner, a calendar or a people page supplied goes into the prompt as text: a `{placeholder}`

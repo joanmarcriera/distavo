@@ -16,7 +16,7 @@ struct TourView: View {
             }
         }
         .padding(24)
-        .frame(width: 520, height: 420)
+        .frame(width: TourWindowController.contentSize.width, height: TourWindowController.contentSize.height)
         // Arrow keys: zero-size buttons, so they work whichever control has the focus.
         .background(arrowKeys)
     }
@@ -24,24 +24,52 @@ struct TourView: View {
     // MARK: A step
 
     private func page(_ step: TourStep) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: step.symbol)
-                .font(.system(size: 54, weight: .regular))
-                .foregroundStyle(.tint)
-                .frame(height: 64)
-                .accessibilityHidden(true)
-            Text(verbatim: step.title)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(verbatim: step.body)
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-            if step.action != .none {
-                Button("Show Me") { model.onShowMe(step.action) }
+        VStack(spacing: 12) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Image(systemName: step.symbol)
+                        .font(.system(size: 44, weight: .regular))
+                        .foregroundStyle(.tint)
+                        .frame(height: 52)
+                        .accessibilityHidden(true)
+                    Text(verbatim: step.title)
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    Text(verbatim: step.body)
+                        .font(.body)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                    let points = step.points(for: model.edition)
+                    if !points.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: "What you can do here").font(.subheadline.bold())
+                            ForEach(points, id: \.self) { point in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Image(systemName: "circle.fill").font(.system(size: 5)).foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
+                                    Text(verbatim: point).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+                    }
+                    if step.illustration != .none { TourIllustrationView(kind: step.illustration) }
+                }
+                .padding(.horizontal, 2)
             }
-            Spacer(minLength: 0)
+            if step.action != .none {
+                VStack(spacing: 3) {
+                    Button("Show Me") { model.onShowMe(step.action) }
+                        .accessibilityHint(Text(verbatim: step.action.caption ?? ""))
+                    if let caption = step.action.caption {
+                        Text(verbatim: caption).font(.caption).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)   // read once, as the button's hint
+                    }
+                }
+            }
             if model.kind == .whatsNew {
                 Toggle("Show what's new after an update", isOn: $model.showAfterUpdates)
                     .toggleStyle(.checkbox)

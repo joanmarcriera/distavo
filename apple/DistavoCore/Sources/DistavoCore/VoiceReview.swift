@@ -15,13 +15,58 @@ import Foundation
 public enum VoiceReview {
     public static let sampleSeconds = 12.0
 
+    /// One piece of a recording to play, with what is said in it.
+    public struct Stretch: Equatable, Sendable {
+        public var start: Double
+        public var end: Double
+        public var quote: String
+        public init(start: Double, end: Double, quote: String) { self.start = start; self.end = end; self.quote = quote }
+    }
+
+    /// How many different stretches of one speaker of one meeting can be played.
+    public static let stretchLimit = 3
+    /// Under this many words a second a turn is mostly pause. The longest turn used to be played, and the
+    /// engines stretch a word over a silence: 29 of the owner's 220 clips were mostly silent on 2026-12-16,
+    /// 1 with this rule.
+    static let talkingWordsPerSecond = 1.5
+
+    /// A stretch shorter than this tells nobody who is speaking.
+    static let shortestStretch = 2.0
+
+    /// Seconds of real talk: a turn counts for no more than its words can fill, so a pause with a few words
+    /// stretched over it does not make a quiet person the one "who talked most".
+    static func talkSeconds(of turns: [TranscriptSegments.Segment]) -> Double {
+        turns.reduce(0) { $0 + min(max(0, $1.end - $1.start), Double($1.text.spokenWordCount) / talkingWordsPerSecond) }
+    }
+
+    /// The stretches to play for a speaker, best first: turns with real talk in them, up to `sampleSeconds` of
+    /// each, the fullest first. When no turn is like that, the one with the most words. Empty = no turn at all.
+    public static func stretches(of turns: [TranscriptSegments.Segment], limit: Int = stretchLimit) -> [Stretch] {
+        let rated = turns.filter { $0.end > $0.start }
+            .map { (turn: $0, words: $0.text.spokenWordCount, seconds: $0.end - $0.start) }
+        let talking = rated.filter { $0.seconds >= shortestStretch && Double($0.words) >= talkingWordsPerSecond * $0.seconds }.sorted {
+            let a = min($0.seconds, sampleSeconds), b = min($1.seconds, sampleSeconds)
+            if a != b { return a > b }
+            let x = Double($0.words) / $0.seconds, y = Double($1.words) / $1.seconds
+            return x != y ? x > y : $0.turn.start < $1.turn.start
+        }
+        let chosen = talking.isEmpty
+            ? rated.sorted { $0.words != $1.words ? $0.words > $1.words : $0.turn.start < $1.turn.start }.prefix(1).map { $0 }
+            : Array(talking.prefix(max(1, limit)))
+        return chosen.map { c in
+            let text = c.turn.text.split(separator: " ").joined(separator: " ")
+            return Stretch(start: c.turn.start, end: min(c.turn.end, c.turn.start + sampleSeconds),
+                           quote: text.count > 160 ? String(text.prefix(157)) + "…" : text)
+        }
+    }
+
     /// One unnamed speaker of one meeting.
     public struct Occurrence: Equatable, Sendable, Identifiable {
         public var base: String
         public var label: String
         public var title: String
         public var date: Date
-        /// The stretch to play: this speaker's longest turn, at most `sampleSeconds`.
+        /// The stretch to play first (`stretches`), at most `sampleSeconds`.
         public var sampleStart: Double
         public var sampleEnd: Double
         /// What they say in that stretch (shown beside the play button, never stored anywhere new).
@@ -29,10 +74,18 @@ public enum VoiceReview {
         public var embedding: [Float]
         /// What this speaker called themself early in that meeting (`SelfIntroductions`); a suggestion only.
         public var introduction: SelfIntroductions.Introduction?
+        /// Further stretches of the same speaker, for "Play another".
+        public var more: [Stretch]
+        /// How long this speaker talked in that meeting.
+        public var talkSeconds: Double
         public var id: String { base + "|" + label }
+        /// Everything that can be played, the best first.
+        public var playable: [Stretch] { [Stretch(start: sampleStart, end: sampleEnd, quote: quote)] + more }
 
         public init(base: String, label: String, title: String, date: Date, sampleStart: Double, sampleEnd: Double,
-                    quote: String, embedding: [Float], introduction: SelfIntroductions.Introduction? = nil) {
+                    quote: String, embedding: [Float], introduction: SelfIntroductions.Introduction? = nil,
+                    more: [Stretch] = [], talkSeconds: Double = 0) {
+            self.more = more; self.talkSeconds = talkSeconds
             self.introduction = introduction
             self.base = base; self.label = label; self.title = title; self.date = date
             self.sampleStart = sampleStart; self.sampleEnd = sampleEnd; self.quote = quote; self.embedding = embedding
@@ -46,6 +99,7 @@ public enum VoiceReview {
         /// The remembered voice this already matches, if any.
         public var suggestedName: String?
         public var meetings: Int { occurrences.count }
+        public var talkSeconds: Double { occurrences.reduce(0) { $0 + $1.talkSeconds } }
         public init(id: Int, occurrences: [Occurrence], suggestedName: String?) {
             self.id = id; self.occurrences = occurrences; self.suggestedName = suggestedName
         }
@@ -69,6 +123,8 @@ public enum VoiceReview {
         public var sampleEnd: Double
         public var quote: String
         public var introduction: SelfIntroductions.Introduction?
+        public var more: [Stretch] = []
+        public var talkSeconds = 0.0
     }
 
     /// The still-unnamed speakers of a timed transcript that have enough clear speech for a sample.
@@ -78,12 +134,11 @@ public enum VoiceReview {
         let introductions = SelfIntroductions.bySpeaker(timed.segments)
         return ranges.keys.sorted().compactMap { label in
             let turns = timed.segments.filter { $0.speaker == label }
-            guard let longest = turns.max(by: { ($0.end - $0.start) < ($1.end - $1.start) }) else { return nil }
-            let text = longest.text.split(separator: " ").joined(separator: " ")
-            return Candidate(label: label, ranges: ranges[label]!, sampleStart: longest.start,
-                             sampleEnd: min(longest.end, longest.start + sampleSeconds),
-                             quote: text.count > 160 ? String(text.prefix(157)) + "…" : text,
-                             introduction: introductions[label])
+            let found = stretches(of: turns)
+            guard let first = found.first else { return nil }
+            return Candidate(label: label, ranges: ranges[label]!, sampleStart: first.start, sampleEnd: first.end,
+                             quote: first.quote, introduction: introductions[label], more: Array(found.dropFirst()),
+                             talkSeconds: talkSeconds(of: turns))
         }
     }
 
@@ -114,7 +169,7 @@ public enum VoiceReview {
             .prefix(max(0, limit)).map { $0 }
     }
 
-    /// Groups occurrences into voices: most meetings first, then the most recent. An occurrence joins the
+    /// Groups occurrences into voices: most talk first, then most meetings, then the most recent. An occurrence joins the
     /// closest existing voice when the similarity to that voice's mean is at least `threshold` and that voice
     /// has no speaker of the same meeting yet; otherwise it starts a new voice.
     public static func group(_ occurrences: [Occurrence], store: VoiceProfileStore,
@@ -136,8 +191,10 @@ public enum VoiceReview {
                 groups.append(([o], unit))
             }
         }
+        func talk(_ members: [Occurrence]) -> Double { members.reduce(0) { $0 + $1.talkSeconds } }
         let sorted = groups.sorted {
-            $0.members.count != $1.members.count ? $0.members.count > $1.members.count
+            talk($0.members) != talk($1.members) ? talk($0.members) > talk($1.members)
+                : $0.members.count != $1.members.count ? $0.members.count > $1.members.count
                 : ($0.members[0].date != $1.members[0].date ? $0.members[0].date > $1.members[0].date : $0.members[0].id < $1.members[0].id)
         }
         return sorted.enumerated().map { i, g in

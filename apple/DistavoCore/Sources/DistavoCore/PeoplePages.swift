@@ -266,7 +266,7 @@ public enum PeoplePages {
     /// lowercased spelling to the name it belongs to (existing pages' names and aliases, then `names.txt`).
     public static func collect(notesDir: URL, workDir: URL, ownerName: String = "",
                                glossary: NameGlossary = NameGlossary(), known: [String: String] = [:],
-                               timeZone: TimeZone = .current) -> [Person] {
+                               timeZone: TimeZone = .current, cache: NotesLibraryCache? = nil) -> [Person] {
         var canonical = known
         for e in glossary.entries where isPersonName(e.canonical) {
             let target = canonical[e.canonical.lowercased()] ?? e.canonical
@@ -288,7 +288,7 @@ public enum PeoplePages {
             if spelled != name, !people[key]!.aliases.contains(spelled) { people[key]!.aliases.append(spelled) }
             return key
         }
-        let entries = NotesLibrary.scan(notesDir: notesDir, workDir: workDir, timeZone: timeZone).filter { !$0.isVariant }
+        let entries = NotesLibrary.scan(notesDir: notesDir, workDir: workDir, cache: cache, timeZone: timeZone).filter { !$0.isVariant }
         for e in entries {
             var seen: [String: Bool] = [:]   // person key -> spoke
             var said: [String: SelfIntroductions.Said] = [:]

@@ -65,6 +65,16 @@ public struct TranscriptMeta: Codable, Equatable {
         return TranscriptMeta(version: 1, dominantLanguage: meta.dominantLanguage, ownerSpeaker: meta.ownerSpeaker)
     }
 
+    /// The stored dominant language as a note should use it now (Regenerate): a meta written before the owner's
+    /// "Languages I speak" rule, or before the list was set, may name a language outside the list ("nn" for
+    /// accented English); the transcript was made in one of the listed ones, so English stands in. An empty list
+    /// or a stored code inside the list is returned unchanged.
+    public static func effectiveLanguage(_ stored: String?, spokenLanguages: [String]) -> String? {
+        guard let stored, !stored.isEmpty else { return stored }
+        let spoken = EngineRouter.normalisedSpokenLanguages(spokenLanguages)
+        return spoken.isEmpty || spoken.contains(stored.lowercased()) ? stored : "en"
+    }
+
     /// Overwrite with `dominant` / `ownerSpeaker`, or remove the file when both are nil/empty. The template
     /// record starts over (a new run writes its own through `storeTemplate`). Never throws: a failure is
     /// printed and must not fail the recording.

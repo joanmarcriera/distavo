@@ -9,7 +9,7 @@ struct NamesLaterSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Section("Names later") {
+        TourSection("Names later", anchor: "names-later") {
             if MeetingCaptureController.isSupported {
                 Toggle("Offer Ask Me Later on the question after a recording",
                        isOn: $model.draft.recording.askLater)

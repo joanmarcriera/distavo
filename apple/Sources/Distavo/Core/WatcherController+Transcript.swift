@@ -9,7 +9,8 @@ import DistavoCore
 extension WatcherController {
 
     /// Open the viewer on one note (the selection in the Notes window).
-    func showTranscriptViewer(base: String) {
+    /// `fromTour`: the tour's Show Me opened it, so the window carries a short pointer (`TourTranscriptTarget.hint`).
+    func showTranscriptViewer(base: String, fromTour: Bool = false) {
         // The window keeps a transcript with unsaved edits; say so rather than
         // silently showing that one when another note was asked for.
         if let unsaved = TranscriptWindowController.shared.unsavedBase, unsaved != base {
@@ -35,8 +36,9 @@ extension WatcherController {
             },
             knownRules: { [weak self] in self?.config.transcribe.replacements ?? [] },
             learn: { [weak self] rules in self?.learnCorrections(rules) },
-            noteIsBeingRewritten: { [weak self] base in self?.queueModel.pendingRegenerate(base) == .running })
-        TranscriptWindowController.shared.show(model: model)
+            noteIsBeingRewritten: { [weak self] base in self?.queueModel.pendingRegenerate(base) == .running },
+            naming: transcriptNamingHooks())
+        TranscriptWindowController.shared.show(model: model, tourHint: fromTour)
     }
 
     /// "Learn from this transcript" (#3584): append the rules (not already present) and the name-like

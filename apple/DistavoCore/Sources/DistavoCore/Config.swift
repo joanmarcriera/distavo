@@ -470,6 +470,9 @@ public struct Config: Codable, Equatable {
     /// Live assist during a recording (cue cards, catch me up, ask; docs/live-assist.md). Everything off for
     /// any config predating it and for fresh installs; see `LiveAssistConfig`.
     public var liveAssist: LiveAssistConfig
+    /// The day cockpit (docs/day-board.md): piece 1 is the day board window. Off for any config predating it
+    /// and for fresh installs; see `CockpitConfig`.
+    public var cockpit: CockpitConfig
 
     enum CodingKeys: String, CodingKey {
         case watchIntervalSeconds = "watch_interval_seconds"
@@ -495,6 +498,7 @@ public struct Config: Codable, Equatable {
         case salesExport = "sales_export"
         case dayMode = "day_mode"
         case liveAssist = "live_assist"
+        case cockpit
     }
 
     public init(watchIntervalSeconds: Int = 20,
@@ -523,7 +527,8 @@ public struct Config: Codable, Equatable {
                 notes: NotesConfig = .init(),
                 salesExport: SalesExportConfig = .init(),
                 dayMode: DayModeConfig = .init(),
-                liveAssist: LiveAssistConfig = .init()) {
+                liveAssist: LiveAssistConfig = .init(),
+                cockpit: CockpitConfig = .init()) {
         self.watchIntervalSeconds = watchIntervalSeconds
         self.watchEnabled = watchEnabled
         self.recordingsDir = recordingsDir; self.notesDir = notesDir; self.workDir = workDir
@@ -547,6 +552,7 @@ public struct Config: Codable, Equatable {
         self.salesExport = salesExport
         self.dayMode = dayMode
         self.liveAssist = liveAssist
+        self.cockpit = cockpit
     }
 
     public init(from decoder: Decoder) throws {
@@ -576,6 +582,7 @@ public struct Config: Codable, Equatable {
         salesExport = (try? c.decodeIfPresent(SalesExportConfig.self, forKey: .salesExport)) ?? d.salesExport
         dayMode = (try? c.decodeIfPresent(DayModeConfig.self, forKey: .dayMode)).flatMap { $0 } ?? d.dayMode
         liveAssist = (try? c.decodeIfPresent(LiveAssistConfig.self, forKey: .liveAssist)).flatMap { $0 } ?? d.liveAssist
+        cockpit = (try? c.decodeIfPresent(CockpitConfig.self, forKey: .cockpit)).flatMap { $0 } ?? d.cockpit
         // `when_done` (an array); unknown entries are dropped rather than
         // failing the whole config. A config predating it falls back to the
         // legacy `open_when_done` scalar, migrated 1:1; either absent leaves `[]`.

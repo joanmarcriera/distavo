@@ -66,7 +66,7 @@ final class VoiceCatalogTests: XCTestCase {
         XCTAssertEqual(people[0].guessed, 1)
         XCTAssertEqual(people[0].clips.map(\.guessed), [true, false])
         XCTAssertEqual(people[0].clips[0].start, 100)
-        XCTAssertEqual(people[0].clips[0].end, 100 + VoiceReview.sampleSeconds, "the longest turn, cut to the sample length")
+        XCTAssertEqual(people[0].clips[0].end, 100 + VoiceReview.sampleSeconds, "the fullest turn, cut to the sample length")
         XCTAssertEqual(people[0].clips[0].quote, "the pipes are late" + TestTemp.talk)
         XCTAssertEqual(people[0].clips[0].talkSeconds, 35)
         XCTAssertEqual(people[0].samples, 2)

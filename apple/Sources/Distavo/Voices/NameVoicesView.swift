@@ -28,6 +28,8 @@ final class NameVoicesModel: ObservableObject {
     @Published var remember: [Int: Bool] = [:]
     @Published var results: [Int: String] = [:]
     @Published var playing: String?
+    /// Occurrence -> which of its stretches was played last (none = nothing played yet).
+    @Published var heard: [String: Int] = [:]
     /// Voices already named in this window (their row is finished) or being named right now.
     @Published var named: Set<Int> = []
     @Published var working: Set<Int> = []
@@ -61,6 +63,7 @@ final class NameVoicesModel: ObservableObject {
             voices = found
             listened = heard; available = total
             // A fresh scan numbers the voices again: what was typed or named for the old numbers does not carry over.
+            self.heard = [:]
             if all { names = [:]; remember = [:]; results = [:]; named = [] }
             for v in found where names[v.id] == nil { names[v.id] = v.suggestedName ?? v.introduction?.name ?? "" }
             phase = .ready
@@ -73,11 +76,19 @@ final class NameVoicesModel: ObservableObject {
             results[-1] = "The recording of that meeting is no longer in the recordings folder."
             return
         }
-        p.currentTime = o.sampleStart
+        // Each press plays the next stretch of the same speaker, round and round.
+        let all = o.playable.filter { $0.start < p.duration }
+        guard !all.isEmpty else {
+            results[-1] = "That recording is shorter than its transcript, so this stretch cannot be played."
+            return
+        }
+        let index = heard[o.id].map { ($0 + 1) % all.count } ?? 0
+        heard[o.id] = index
+        p.currentTime = all[index].start
         p.play()
         player = p
         playing = o.id
-        let seconds = max(1, o.sampleEnd - o.sampleStart)
+        let seconds = max(1, all[index].end - all[index].start)
         stopTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if !Task.isCancelled { self?.stop() }
@@ -120,7 +131,7 @@ struct NameVoicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.heading).font(.headline)
-            Text("Each row is one voice Distavo heard, with the meetings it is in. Play a stretch, then type who it is. If one of the meetings is a different person, press “Someone else” beside it. The name replaces the speaker label in every meeting listed (the previous notes are kept).\n\n“Recognise them automatically next time” ticked: Distavo keeps a voiceprint of this person on this Mac and puts their name in future notes without asking. It starts unticked for a new voice: tick it for people you meet again. Untick it for a one-off voice (a trainer, a video, a stranger) or someone who has not agreed: they are named in these meetings only. Voiceprints can be deleted in Settings > Transcription.")
+            Text("Each row is one voice Distavo heard, with the meetings it is in; the people who talked most come first. 1. Press Play (press again for another stretch). 2. Type who it is. 3. Press Name. If one of the meetings is a different person, press “Someone else” beside it. The name replaces the speaker label in every meeting listed (the previous notes are kept).\n\n“Recognise them automatically next time” ticked: Distavo keeps a voiceprint of this person on this Mac and puts their name in future notes without asking. It starts unticked for a new voice: tick it for people you meet again. Untick it for a one-off voice (a trainer, a video, a stranger) or someone who has not agreed: they are named in these meetings only. Voiceprints can be deleted in Settings > Transcription.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             switch model.phase {
             case .idle, .scanning:
@@ -164,7 +175,7 @@ struct NameVoicesView: View {
     }
 
     private static let day: DateFormatter = {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none; return f
+        let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEE d MMM HH:mm"); return f
     }()
 
     @ViewBuilder
@@ -172,7 +183,7 @@ struct NameVoicesView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Voice \(voice.id)").bold()
-                Text("in \(voice.meetings) meeting\(voice.meetings == 1 ? "" : "s")").foregroundStyle(.secondary)
+                Text("in \(voice.meetings) meeting\(voice.meetings == 1 ? "" : "s")" + (voice.talkSeconds >= 60 ? " · \(Int((voice.talkSeconds / 60).rounded())) min of talk" : "")).foregroundStyle(.secondary)
                 if let known = voice.suggestedName {
                     Text("sounds like \(known)").foregroundStyle(.secondary)
                 } else if let said = voice.introduction {
@@ -181,14 +192,15 @@ struct NameVoicesView: View {
             }
             ForEach(voice.occurrences) { o in
                 HStack(alignment: .firstTextBaseline) {
-                    Button(model.playing == o.id ? "Stop" : "Play") {
+                    Button(model.playing == o.id ? "Stop" : model.heard[o.id] != nil && o.playable.count > 1 ? "Play another" : "Play") {
                         if model.playing == o.id { model.stop() } else { model.play(o) }
                     }
                     .controlSize(.small)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(Self.day.string(from: o.date)) · \(o.title)").font(.caption).lineLimit(1)
-                        if !o.quote.isEmpty {
-                            Text("“\(o.quote)”").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        let quote = o.playable[min(model.heard[o.id] ?? 0, o.playable.count - 1)].quote
+                        if !quote.isEmpty {
+                            Text("“\(quote)”").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
                     if voice.meetings > 1, !model.named.contains(voice.id) {

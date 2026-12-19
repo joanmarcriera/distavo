@@ -22,7 +22,7 @@ struct DayMapSpeakerBand: View {
                         Canvas { context, size in
                             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.secondary.opacity(0.12)))
                             guard bands.duration > 0 else { return }
-                            let colour = Self.colour(lane.colourIndex)
+                            let colour = SpeakerColour.fixedColor(lane.colourIndex)
                             for bar in lane.bars {
                                 let x = CGFloat(bar.lowerBound / bands.duration) * size.width
                                 let w = max(1, CGFloat((bar.upperBound - bar.lowerBound) / bands.duration) * size.width)
@@ -44,13 +44,5 @@ struct DayMapSpeakerBand: View {
                 .accessibilityLabel(Text(verbatim: "\(lane.label), \(Int((lane.share * 100).rounded())) percent of the talk"))
             }
         }
-    }
-
-    /// "#RRGGBB" of the palette as a colour; anything unreadable is grey.
-    static func colour(_ index: Int) -> Color {
-        let hex = SpeakerBands.colour(at: index).hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return .gray }
-        return Color(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
-                     blue: Double(value & 0xFF) / 255)
     }
 }

@@ -17,7 +17,7 @@ struct DayModeSection: View {
     }
 
     var body: some View {
-        Section("Day mode") {
+        TourSection("Day mode", anchor: "day-mode") {
             if allowed {
                 HStack {
                     Text(model.draft.dayMode.allowedOn.isEmpty

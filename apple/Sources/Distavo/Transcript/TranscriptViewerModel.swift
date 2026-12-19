@@ -13,6 +13,37 @@ struct TranscriptNote: Identifiable, Equatable {
     var id: String { base }
 }
 
+/// What the viewer needs from the app to name a speaker (wired in `WatcherController+SpeakerNaming`). The
+/// defaults do nothing, so a viewer built without them offers no naming.
+struct TranscriptNamingHooks {
+    var noteOwner: () -> String = { "" }
+    var voiceProfilesOn: () -> Bool = { false }
+    /// `SpeakerRename.apply` under the scan lock (`WatcherController.renameSpeakers`).
+    var rename: (String, [String: String]) async -> Void = { _, _ in }
+    /// `WatcherController.rememberVoices`; called only after a rename the owner ticked "Remember this voice" for.
+    var remember: (String, [String]) async -> Void = { _, _ in }
+    var enabled = false
+}
+
+/// One row of a speaker's right-click menu (or of the toolbar's Speakers menu).
+struct SpeakerMenuEntry {
+    let title: String
+    let isEnabled: Bool
+    let run: () -> Void
+}
+
+/// The "Name This Speaker…" / "Rename…" sheet is open for this.
+struct SpeakerNamingRequest: Identifiable {
+    let id = UUID()
+    let label: String
+    let item: SpeakerNaming.Item
+    /// A name to start with (the owner's, for a "This Is Me" that would merge).
+    let prefill: String
+    let offerRemember: Bool
+    /// The segments of the turn that was clicked: the reader stays there after the transcript is reloaded.
+    let turn: [Int]
+}
+
 @MainActor
 final class TranscriptViewerModel: ObservableObject {
 
@@ -32,8 +63,12 @@ final class TranscriptViewerModel: ObservableObject {
     /// True while the note of a base is being re-summarised from elsewhere (the Notes window): that run read the
     /// transcript in two steps, so a save in between could give one note half of each.
     private let noteIsBeingRewritten: (String) -> Bool
+    private let naming: TranscriptNamingHooks
 
     // MARK: Published state
+    /// The one-line pointer the tour's Show Me puts in the window (`TourTranscriptTarget.hint`); view state only, never
+    /// saved or logged. False for a transcript opened any other way.
+    @Published var tourHintVisible = false
     @Published private(set) var base: String = ""
     /// nil = no timed transcript for this recording (read-only plain text).
     @Published private(set) var transcript: TranscriptSegments?
@@ -76,6 +111,11 @@ final class TranscriptViewerModel: ObservableObject {
     /// Cached per content load so a highlight tick never walks all lines.
     private(set) var headerRanges: [NSRange] = []
     private(set) var headerLineIndices: Set<Int> = []
+    /// Per header (parallel to `headerRanges`): its speaker label (nil = no speaker) and palette index.
+    private(set) var headerSpeakers: [String?] = []
+    private(set) var headerColours: [Int] = []
+    /// Set while the naming sheet is open.
+    @Published var namingRequest: SpeakerNamingRequest?
     private var loaded: TranscriptEditStore.Fingerprint?
 
     private var editedText = ""
@@ -93,7 +133,9 @@ final class TranscriptViewerModel: ObservableObject {
          resummarise: @escaping (String) async -> (ok: Bool, message: String),
          knownRules: @escaping () -> [ReplacementRule] = { [] },
          learn: @escaping ([ReplacementRule]) -> Void = { _ in },
-         noteIsBeingRewritten: @escaping (String) -> Bool = { _ in false }) {
+         noteIsBeingRewritten: @escaping (String) -> Bool = { _ in false },
+         naming: TranscriptNamingHooks = TranscriptNamingHooks()) {
+        self.naming = naming
         self.noteIsBeingRewritten = noteIsBeingRewritten
         self.workDir = workDir; self.notes = notes
         self.findSource = findSource; self.didSave = didSave; self.resummarise = resummarise
@@ -112,7 +154,7 @@ final class TranscriptViewerModel: ObservableObject {
         loadPlayer()
     }
 
-    private func loadTranscript() {
+    private func loadTranscript(selecting segments: [Int] = []) {
         let cleanURL = Pipeline.cachedTranscriptURL(workDir: workDir, base: base)
         let clean = (try? String(contentsOf: cleanURL, encoding: .utf8)) ?? ""
         hasCleanTranscript = !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -120,13 +162,14 @@ final class TranscriptViewerModel: ObservableObject {
         loaded = TranscriptEditStore.fingerprint(workDir: workDir, base: base)
         changedOnDisk = false
         if let t = TranscriptSegments.load(workDir: workDir, base: base) {
-            show(t)
+            show(t, selecting: segments.filter(t.segments.indices.contains))
         } else {
             transcript = nil; layout = nil
             selectAfterLoad = nil; selectedSegments = []
             plainText = clean.isEmpty ? "No transcript was saved for this note." : clean
             editedText = plainText; dirty = false
             headerRanges = []; headerLineIndices = []
+            headerSpeakers = []; headerColours = []
             contentID += 1
         }
     }
@@ -138,7 +181,13 @@ final class TranscriptViewerModel: ObservableObject {
         selectAfterLoad = l.range(ofSegments: segments)
         selectedSegments = segments
         layout = l; plainText = l.text; editedText = l.text
-        headerRanges = l.lines.compactMap { if case .header = $0.kind { return $0.range } else { return nil } }
+        let heads: [(range: NSRange, speaker: String?)] = l.lines.compactMap {
+            if case .header(let who, _) = $0.kind { return ($0.range, who) } else { return nil }
+        }
+        headerRanges = heads.map(\.range)
+        headerSpeakers = heads.map(\.speaker)
+        let colourMap = SpeakerColours.indexes(labels: TranscriptEditing.speakers(in: t))
+        headerColours = headerSpeakers.map { SpeakerColours.index(of: $0, in: colourMap) }
         headerLineIndices = l.headerLineIndices
         dirty = false; highlight = nil
         contentID += 1
@@ -204,6 +253,112 @@ final class TranscriptViewerModel: ObservableObject {
         message = "\(count) part\(count == 1 ? "" : "s") moved to \(who). The note still shows the old speakers: re-summarise to rewrite it."
             + (speaker == nil ? " Give \(who) a name in Notes > Rename Speakers." : "")
         didSave(base)
+    }
+
+    // MARK: Naming a speaker (right-click on a speaker line, or the Speakers menu)
+
+    /// A speaker can be named while the transcript is only being read: nothing unsaved, nothing else running.
+    var canName: Bool { naming.enabled && transcript != nil && !dirty && !isEditing && !busy && !changedOnDisk }
+
+    /// The right-click menu of header number `headerIndex`.
+    func menuEntries(forHeader headerIndex: Int) -> [SpeakerMenuEntry] {
+        guard headerSpeakers.indices.contains(headerIndex), headerRanges.indices.contains(headerIndex) else { return [] }
+        let turn = layout?.segmentIndices(in: headerRanges[headerIndex]) ?? []
+        return menuEntries(forSpeaker: headerSpeakers[headerIndex], turn: turn)
+    }
+
+    /// What the decision type allows for `label`, as rows (disabled while something else is going on).
+    func menuEntries(forSpeaker label: String?, turn: [Int] = []) -> [SpeakerMenuEntry] {
+        guard naming.enabled, let label else { return [] }
+        let plan = SpeakerNaming.plan(label: label, noteOwner: naming.noteOwner(), voiceProfilesOn: naming.voiceProfilesOn())
+        let allowed = canName
+        return plan.items.map { item in
+            let title = item.menuTitle
+            return SpeakerMenuEntry(title: title, isEnabled: allowed) { [weak self] in
+                self?.beginNaming(label: label, item: item, turn: turn)
+            }
+        }
+    }
+
+    /// The Speakers toolbar menu: every speaker that has something to offer, in the order they first speak.
+    var speakerMenus: [(label: String, entries: [SpeakerMenuEntry])] {
+        speakerChoices.compactMap { who in
+            let entries = menuEntries(forSpeaker: who)
+            return entries.isEmpty ? nil : (who, entries)
+        }
+    }
+
+    /// False (after reloading and saying so) when the files on disk are no longer what this window loaded: another window
+    /// may have named a speaker, and the speakers shown here would then be stale (`SpeakerNaming.freshness`).
+    private func transcriptIsFresh(turn: [Int]) -> Bool {
+        let now = TranscriptEditStore.fingerprint(workDir: workDir, base: base)
+        switch SpeakerNaming.freshness(loaded: loaded, now: now) {
+        case .proceed: return true
+        case .reloadAndStop:
+            namingRequest = nil
+            loadTranscript(selecting: turn)
+            message = SpeakerNaming.staleMessage
+            return false
+        }
+    }
+
+    func beginNaming(label: String, item: SpeakerNaming.Item, turn: [Int]) {
+        guard canName, !refusedWhileRewriting("Not renamed"), transcriptIsFresh(turn: turn) else { return }
+        let plan = SpeakerNaming.plan(label: label, noteOwner: naming.noteOwner(), voiceProfilesOn: naming.voiceProfilesOn())
+        guard plan.items.contains(item) else { return }
+        switch item {
+        case .thisIsMe:
+            guard let owner = SpeakerNaming.usableOwner(naming.noteOwner()) else {
+                message = "Not renamed: set your name under Settings > Notes (Note owner) first."
+                return
+            }
+            switch SpeakerNaming.check(label: label, name: owner, present: speakerChoices) {
+            case .ok(let name): applyNaming(label: label, name: name, remember: false, turn: turn)
+            case .merge:   // somebody here already has that name: the sheet says so and asks
+                namingRequest = SpeakerNamingRequest(label: label, item: item, prefill: owner, offerRemember: false, turn: turn)
+            case .unchanged: break
+            case .invalid(let why): message = "Not renamed: " + why.message
+            }
+        case .nameThisSpeaker, .rename:
+            namingRequest = SpeakerNamingRequest(label: label, item: item, prefill: item == .rename ? label : "",
+                                                 offerRemember: plan.offerRemember && item.canRemember, turn: turn)
+        }
+    }
+
+    /// For the sheet, as the name is typed.
+    func check(name: String, for request: SpeakerNamingRequest) -> SpeakerNaming.Check {
+        SpeakerNaming.check(label: request.label, name: name, present: speakerChoices)
+    }
+
+    /// Renames `label` everywhere (note, saved transcript, timestamps: `SpeakerRename.apply`, previous note kept)
+    /// and reloads the transcript, keeping the reader at the turn they clicked. The voice is stored only when
+    /// `remember` is true AND voice profiles are on.
+    func applyNaming(label: String, name: String, remember: Bool, turn: [Int]) {
+        guard canName, !refusedWhileRewriting("Not renamed"), transcriptIsFresh(turn: turn) else { return }
+        let new: String
+        switch SpeakerNaming.check(label: label, name: name, present: speakerChoices) {
+        case .ok(let n), .merge(let n): new = n
+        case .unchanged: namingRequest = nil; return
+        case .invalid(let why): message = "Not renamed: " + why.message; return
+        }
+        namingRequest = nil
+        let b = base, hooks = naming
+        let voices = SpeakerNaming.voicesToRemember(name: new, ticked: remember, voiceProfilesOn: hooks.voiceProfilesOn())
+        busy = true
+        message = "Naming \(label)…"
+        Task { [weak self] in
+            await hooks.rename(b, [label: new])
+            guard let self else { return }
+            self.busy = false
+            guard self.base == b else { return }
+            self.loadTranscript(selecting: turn)
+            let speakers = self.speakerChoices
+            let done = speakers.contains(new) && !speakers.contains(label)
+            self.message = done
+                ? "\(label) is now \(new) in the transcript, the note and the timestamps. The previous note is kept."
+                : "Not renamed: nothing was changed (see the notification)."
+            if done, !voices.isEmpty { await hooks.remember(b, voices) }
+        }
     }
 
     /// Says so and returns true while this note is being re-summarised: the transcript is not written under it.

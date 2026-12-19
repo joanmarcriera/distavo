@@ -55,6 +55,34 @@ final class OllamaClientTests: XCTestCase {
         XCTAssertEqual(captured?["think"] as? Bool, false)
     }
 
+    /// 2026-12-18: `done_reason` "length" means the answer hit `num_predict` and was cut off.
+    func testGenerateDetailedReportsTheOutputLimit() async throws {
+        let session = MockURLProtocol.session { req in
+            try MockURLProtocol.ok(req.url!, json: ["response": "# Meeting notes\n## Facts ledger\n- a | b | c", "done": true,
+                                                    "done_reason": "length", "eval_count": 6144])
+        }
+        let r = try await OllamaClient(session: session).generateDetailed(
+            url: "http://host:11434", model: "gemma4:26b", prompt: "p", options: SummariseOptions())
+        XCTAssertTrue(r.hitOutputLimit)
+        XCTAssertEqual(r.outputTokens, 6144)
+        XCTAssertTrue(r.text.hasPrefix("# Meeting notes"))
+    }
+
+    func testGenerateDetailedStopIsNotTheLimit() async throws {
+        let session = MockURLProtocol.session { req in
+            try MockURLProtocol.ok(req.url!, json: ["response": "ok", "done_reason": "stop", "eval_count": 12])
+        }
+        let r = try await OllamaClient(session: session).generateDetailed(
+            url: "http://host:11434", model: "m", prompt: "p", options: SummariseOptions())
+        XCTAssertFalse(r.hitOutputLimit)
+        // An answer without the field (older servers) is never reported as cut off.
+        let plain = MockURLProtocol.session { req in try MockURLProtocol.ok(req.url!, json: ["response": "ok"]) }
+        let q = try await OllamaClient(session: plain).generateDetailed(
+            url: "http://host:11434", model: "m", prompt: "p", options: SummariseOptions())
+        XCTAssertFalse(q.hitOutputLimit)
+        XCTAssertNil(q.outputTokens)
+    }
+
     func testGenerateEmptyThrows() async {
         let session = MockURLProtocol.session { req in
             try MockURLProtocol.ok(req.url!, json: ["response": "   "])

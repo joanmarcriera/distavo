@@ -30,7 +30,7 @@ struct RecordingStorageSection: View {
 
     var body: some View {
         if MeetingCaptureController.isSupported {
-            Section("Recording size") {
+            TourSection("Recording size", anchor: "recording-size") {
                 Picker("Recording format", selection: Binding(
                     get: { model.draft.recording.storageFormat },
                     set: { model.draft.recording.chooseStorageFormat($0) })) {

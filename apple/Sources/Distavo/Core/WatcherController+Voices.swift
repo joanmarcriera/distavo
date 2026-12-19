@@ -141,7 +141,7 @@ extension WatcherController {
                         guard let sample = samples[c.label] else { continue }
                         found.append(.init(base: e.base, label: c.label, title: e.title, date: e.date,
                                            sampleStart: c.sampleStart, sampleEnd: c.sampleEnd, quote: c.quote, embedding: sample,
-                                           introduction: c.introduction))
+                                           introduction: c.introduction, more: c.more, talkSeconds: c.talkSeconds))
                     }
                 }
                 return (VoiceReview.group(found, store: VoiceProfileStore.load(supportDir: supportDir, model: model)), todo.count, available)

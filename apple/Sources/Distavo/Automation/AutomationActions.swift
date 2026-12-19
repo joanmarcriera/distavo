@@ -226,8 +226,15 @@ final class AutomationAppDelegate: NSObject, NSApplicationDelegate {
                         }
                     } else { controller.showDayMap() }
                 }
+                #if EDITION_DIRECT
+                // `dayboard`: the day board (needs `cockpit.day_board` on in the test home's config).
+                if wanted.contains("dayboard") { controller.showDayBoard() }
+                #endif
                 if wanted.contains("tour") { controller.showTour() }
                 if wanted.contains("whatsnew") { controller.showWhatsNew() }
+                // `setup`: the setup journey (docs/setup-journey.md); it saves into the test home's config only.
+                // `DISTAVO_TEST_SETUP_FIRSTRUN=1` opens it as on a first launch (nothing pre-ticked, intro of a first run).
+                if wanted.contains("setup") { controller.showSetup(firstRun: ProcessInfo.processInfo.environment["DISTAVO_TEST_SETUP_FIRSTRUN"] == "1") }
                 // `live`: the Live Assist panel; with DISTAVO_TEST_LIVE_AUDIO=<wav> it is fed from that file (DEBUG only).
                 if wanted.contains("live") { controller.capture.liveAssist.openForTest() }
                 #if !EDITION_APPSTORE

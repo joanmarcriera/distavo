@@ -12,6 +12,8 @@ final class TourModel: ObservableObject {
     @Published private(set) var kind: Kind = .full
     @Published private(set) var steps: [TourStep] = []
     @Published private(set) var index = 0
+    /// The edition whose points are shown (a point can name a thing only some editions have).
+    let edition = WatcherController.tourEdition
     /// The running version, for the what's-new title.
     private(set) var version = ""
 
@@ -50,6 +52,9 @@ final class TourModel: ObservableObject {
 
     func back() { if index > 0 { index -= 1 } }
 
+    /// Test home only (`DISTAVO_TEST_TOUR_STEP=<id>`): start on that step so a check can look at it.
+    func go(toStepID id: String) { if let i = steps.firstIndex(where: { $0.id == id }) { index = i } }
+
     /// Next, or Done on the last step.
     func next() {
         if isLast { onDone() } else { index += 1 }
@@ -78,6 +83,13 @@ final class TourWindowController: NSObject, NSWindowDelegate {
     static let shared = TourWindowController()
 
     let model = TourModel()
+
+    /// 560 wide; as tall as a 13-inch screen allows (the page scrolls when it is longer): never taller than the
+    /// visible area of the main screen less 90 points, never under 420.
+    static var contentSize: CGSize {
+        let visible = NSScreen.main?.visibleFrame.height ?? 800
+        return CGSize(width: 560, height: min(660, max(420, visible - 90)))
+    }
     private var window: NSWindow?
 
     var isOpen: Bool { window?.isVisible ?? false }
@@ -94,7 +106,7 @@ final class TourWindowController: NSObject, NSWindowDelegate {
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.setContentSize(NSSize(width: 520, height: 420))
+            window.setContentSize(Self.contentSize)
             window.center()
             self.window = window
         }

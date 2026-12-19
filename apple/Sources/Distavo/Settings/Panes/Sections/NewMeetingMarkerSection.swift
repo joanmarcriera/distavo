@@ -12,7 +12,7 @@ struct NewMeetingMarkerSection: View {
     @AppStorage(NewMeetingMarkModel.hotkeyErrorKey) private var hotkeyError = ""
 
     var body: some View {
-        Section("New meeting marker") {
+        TourSection("New meeting marker", anchor: "new-meeting-marker") {
             Toggle("Offer Mark New Meeting while recording",
                    isOn: $model.draft.recording.newMeetingMarker)
                 .withHelp("For a call that runs straight into the next one without a stop. While a recording runs, the menu has Mark New Meeting: click it when the next meeting begins. The recording goes on untouched. When you stop, Distavo cuts it at each mark, names each part by its own start and asks who was in each one, so every meeting gets its own note. Every second is kept. A mark that would leave a part under 30 seconds is ignored, and Remove Last New-Meeting Mark takes a wrong click back. If Distavo quits or the disk cannot be written, the recording is saved whole; Notes > Split Recording… can cut it afterwards.")

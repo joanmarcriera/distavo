@@ -8,7 +8,7 @@ struct ConversationSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Section("Conversation") {
+        TourSection("Conversation", anchor: "conversation") {
             Toggle("Add conversation statistics to the note", isOn: $model.draft.notes.conversationStats)
                 .withHelp("Adds a small table at the end of the note, one row per person: talk time and share, number of turns, longest turn, questions asked, the usual time they took to reply to a question, words per minute and filler words (um, uh, “o sigui”, “o sea”…) per 100 words, plus the length of the call and how often the speaker changed. Only numbers, no judgement. People with under 10 seconds of talk are grouped as “Others”. Needs a timed transcript (the built-in engines, or WhisperX with timings); without one nothing is added. Uses no summary model.")
             Toggle("List the questions that were asked", isOn: $model.draft.notes.questionsAsked)

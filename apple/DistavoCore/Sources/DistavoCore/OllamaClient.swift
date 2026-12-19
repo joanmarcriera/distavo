@@ -6,6 +6,15 @@ public struct OllamaError: Error, LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// One finished `/api/generate` answer: the text and what the server said about how it ended.
+public struct OllamaGeneration: Equatable, Sendable {
+    public var text: String
+    /// `done_reason` was "length": the answer hit `num_predict` and was cut off mid-sentence.
+    public var hitOutputLimit: Bool
+    /// `eval_count`, the tokens the model wrote, when the server reports it.
+    public var outputTokens: Int?
+}
+
 /// Port of the Ollama calls in `meeting_pipeline/summarise.py`.
 /// NOTE: `url` is always a user-controlled endpoint — Distavo has no cloud path.
 public struct OllamaClient {
@@ -37,6 +46,16 @@ public struct OllamaClient {
         options: SummariseOptions, timeout: TimeInterval = 3600,
         headers: [String: String] = [:]
     ) async throws -> String {
+        try await generateDetailed(url: url, model: model, prompt: prompt, options: options,
+                                   timeout: timeout, headers: headers).text
+    }
+
+    /// `generate` plus how the answer ended (`done_reason`, `eval_count`). Failures map exactly as before.
+    public func generateDetailed(
+        url: String, model: String, prompt: String,
+        options: SummariseOptions, timeout: TimeInterval = 3600,
+        headers: [String: String] = [:]
+    ) async throws -> OllamaGeneration {
         guard let endpoint = URL(string: url.trimmedTrailingSlashes() + "/api/generate") else {
             throw OllamaError("invalid Ollama URL")
         }
@@ -72,6 +91,7 @@ public struct OllamaClient {
         }
         let text = ((json["response"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { throw OllamaError("Ollama returned an empty response.") }
-        return text
+        return OllamaGeneration(text: text, hitOutputLimit: (json["done_reason"] as? String) == "length",
+                                outputTokens: (json["eval_count"] as? NSNumber)?.intValue)
     }
 }

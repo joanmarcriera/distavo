@@ -19,6 +19,70 @@ import DistavoCore
 final class ClickableTextView: NSTextView {
     var onClick: ((Int) -> Void)?
     var onSpace: (() -> Void)?
+    /// Speaker headers (UTF-16 line ranges) and the palette index of each: a small coloured dot is drawn in the
+    /// left margin beside every header, so the colour of a speaker is not the only sign (the name stays text).
+    var headerRanges: [NSRange] = []
+    var headerColours: [Int] = []
+    /// The right-click rows of header number i (empty = no speaker menu there).
+    var speakerMenu: ((Int) -> [SpeakerMenuEntry])?
+
+    /// False while the shown text differs from the text the header ranges were measured on (unsaved edits):
+    /// the ranges would point at the wrong lines, so no dot is drawn and no speaker menu is offered.
+    var markersValid = true
+
+    private static let dotSize: CGFloat = 8
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard markersValid, !headerRanges.isEmpty, headerColours.count == headerRanges.count,
+              let lm = layoutManager, let tc = textContainer else { return }
+        let origin = textContainerOrigin
+        let local = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = lm.glyphRange(forBoundingRect: local, in: tc)
+        let visible = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let length = textStorage?.length ?? 0
+        for (i, r) in headerRanges.enumerated() where NSLocationInRange(r.location, visible) && r.location < length {
+            let glyph = lm.glyphIndexForCharacter(at: r.location)
+            let used = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            let d = Self.dotSize
+            let dot = NSRect(x: max(2, origin.x - d - 4), y: origin.y + used.midY - d / 2, width: d, height: d)
+            guard dot.intersects(rect) else { continue }
+            SpeakerColour.nsColor(headerColours[i]).setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        }
+    }
+
+    /// Right-click on a speaker header: the naming rows first, then the usual text menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let usual = super.menu(for: event)
+        guard !isEditable, markersValid, let speakerMenu else { return usual }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard let h = headerRanges.firstIndex(where: { index >= $0.location && index <= NSMaxRange($0) }) else { return usual }
+        let entries = speakerMenu(h)
+        guard !entries.isEmpty else { return usual }
+        let menu = NSMenu()
+        for entry in entries {
+            let item = NSMenuItem(title: entry.title, action: #selector(runSpeakerEntry(_:)), keyEquivalent: "")
+            item.target = self
+            item.isEnabled = entry.isEnabled
+            item.representedObject = SpeakerEntryBox(entry.run)
+            menu.addItem(item)
+        }
+        if let usual, !usual.items.isEmpty {
+            menu.addItem(.separator())
+            for item in usual.items { usual.removeItem(item); menu.addItem(item) }
+        }
+        return menu
+    }
+
+    @objc private func runSpeakerEntry(_ sender: NSMenuItem) {
+        (sender.representedObject as? SpeakerEntryBox)?.run()
+    }
+
+    private final class SpeakerEntryBox {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+    }
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)   // runs the selection tracking loop until mouse-up
@@ -41,6 +105,10 @@ struct TranscriptTextView: NSViewRepresentable {
     let text: String
     /// Line ranges to style as speaker headers (empty for plain text).
     let headerRanges: [NSRange]
+    /// Palette index per header (parallel to `headerRanges`; empty = no colours).
+    var headerColours: [Int] = []
+    /// The right-click rows of header number i.
+    var speakerMenu: ((Int) -> [SpeakerMenuEntry])? = nil
     let headerLineIndices: Set<Int>
     let tokenRange: (Int) -> NSRange?
     let highlight: Int?
@@ -95,11 +163,17 @@ struct TranscriptTextView: NSViewRepresentable {
         c.parent = self
         tv.onClick = onClick
         tv.onSpace = onSpace
+        tv.speakerMenu = speakerMenu
 
         if c.contentID != contentID {
             c.contentID = contentID
             c.highlighted = nil
-            c.setContent(text: text, headers: headerRanges, select: selectAfterLoad)
+            tv.headerRanges = headerRanges
+            tv.headerColours = headerColours
+            tv.markersValid = true
+            c.shownText = text
+            c.setContent(text: text, headers: headerRanges, colours: headerColours, select: selectAfterLoad)
+            tv.needsDisplay = true
             if tv.window?.firstResponder !== tv { tv.window?.makeFirstResponder(tv) }
         }
         if tv.isEditable != isEditing {
@@ -120,6 +194,8 @@ struct TranscriptTextView: NSViewRepresentable {
         var parent: TranscriptTextView?
         weak var textView: ClickableTextView?
         var contentID = -1
+        /// The text the header ranges were measured on.
+        var shownText = ""
         var highlighted: Int?
         /// Auto-scroll is suspended until this time after the user scrolls.
         private var userScrollUntil = Date.distantPast
@@ -143,7 +219,7 @@ struct TranscriptTextView: NSViewRepresentable {
         /// the reader selected (a read-only text view draws no caret, so it would be an invisible target).
         private var settingContent = false
 
-        func setContent(text: String, headers: [NSRange], select: NSRange? = nil) {
+        func setContent(text: String, headers: [NSRange], colours: [Int] = [], select: NSRange? = nil) {
             guard let tv = textView, let storage = tv.textStorage else { return }
             settingContent = true
             defer { settingContent = false }
@@ -157,10 +233,13 @@ struct TranscriptTextView: NSViewRepresentable {
             ])
             let headPara = NSMutableParagraphStyle()
             headPara.paragraphSpacingBefore = 12
-            for r in headers where NSMaxRange(r) <= attributed.length {
+            for (i, r) in headers.enumerated() where NSMaxRange(r) <= attributed.length {
+                // The speaker's own colour (a darker or lighter tone of it, so it reads as text); grey when none.
+                let colour = colours.indices.contains(i) && colours.count == headers.count
+                    ? SpeakerColour.textNSColor(colours[i]) : NSColor.secondaryLabelColor
                 attributed.addAttributes([
                     .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: colour,
                     .paragraphStyle: headPara,
                 ], range: r)
             }
@@ -225,6 +304,8 @@ struct TranscriptTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
+            let valid = tv.string == shownText
+            if let cv = textView, cv.markersValid != valid { cv.markersValid = valid; cv.needsDisplay = true }
             parent?.onTextChange(tv.string)
         }
     }

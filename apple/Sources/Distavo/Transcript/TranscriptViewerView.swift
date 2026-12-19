@@ -19,12 +19,23 @@ struct TranscriptViewerView: View {
                 Text("No notes yet — process a recording first.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                text
+                text.overlay(alignment: .bottom) {
+                    if model.tourHintVisible { TourTranscriptHint().padding(.bottom, 14).allowsHitTesting(false) }
+                }
             }
             Divider()
             playbackBar
         }
         .frame(minWidth: 560, minHeight: 360)
+        .sheet(item: $model.namingRequest) { request in
+            SpeakerNameSheet(
+                request: request,
+                check: { model.check(name: $0, for: request) },
+                onApply: { name, remember in
+                    model.applyNaming(label: request.label, name: name, remember: remember, turn: request.turn)
+                },
+                onCancel: { model.namingRequest = nil })
+        }
         .confirmationDialog("Restore the original transcript?", isPresented: $confirmRevert) {
             Button("Restore original", role: .destructive) { model.revertToOriginal() }
             Button("Cancel", role: .cancel) {}
@@ -52,6 +63,20 @@ struct TranscriptViewerView: View {
 
             Spacer()
 
+            if !model.speakerMenus.isEmpty {
+                Menu("Speakers") {
+                    ForEach(model.speakerMenus, id: \.label) { menu in
+                        Menu {
+                            ForEach(Array(menu.entries.enumerated()), id: \.offset) { _, entry in
+                                Button(entry.title) { entry.run() }.disabled(!entry.isEnabled)
+                            }
+                        } label: { Text(verbatim: menu.label) }
+                    }
+                }
+                .fixedSize()
+                .disabled(!model.canName)
+                .help("Name a speaker, say “This Is Me”, or rename one. The same items are in the right-click menu of a speaker line. Saved at once in the note, the transcript and the timestamps.")
+            }
             if model.canEdit {
                 Menu("Move to Speaker") {
                     ForEach(model.speakerChoices, id: \.self) { who in
@@ -116,6 +141,8 @@ struct TranscriptViewerView: View {
             contentID: model.contentID,
             text: model.plainText,
             headerRanges: model.headerRanges,
+            headerColours: model.headerColours,
+            speakerMenu: { [weak model] in model?.menuEntries(forHeader: $0) ?? [] },
             headerLineIndices: model.headerLineIndices,
             tokenRange: { layout?.tokens.indices.contains($0) == true ? layout?.tokens[$0].range : nil },
             highlight: model.highlight,
@@ -150,6 +177,28 @@ struct TranscriptViewerView: View {
     }
 }
 
+/// The pointer the tour's Show Me puts at the bottom of the transcript text: the accent capsule the Settings section highlight uses
+/// (`TourSection`), pulsing unless Reduce Motion is on. Drawn only while `TranscriptViewerModel.tourHintVisible`.
+private struct TourTranscriptHint: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bright = false
+
+    var body: some View {
+        Label { Text(verbatim: TourTranscriptTarget.hint) } icon: { Image(systemName: "contextualmenu.and.cursorarrow") }
+            .font(.callout.bold()).foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(Capsule().fill(Color.accentColor.opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))))
+            .shadow(radius: 2, y: 1)
+            .accessibilityElement(children: .combine)
+            .onAppear {
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                     userInfo: [.announcement: TourTranscriptTarget.hint, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.7).repeatCount(6, autoreverses: true)) { bright = true }
+            }
+    }
+}
+
 /// Hosts the viewer in one resizable window; asks before closing over unsaved
 /// edits. Same activation-policy pattern as the Notes window.
 @MainActor
@@ -162,8 +211,14 @@ final class TranscriptWindowController: NSObject, NSWindowDelegate {
     /// be opened until they are saved or discarded.
     var unsavedBase: String? { model?.dirty == true ? model?.base : nil }
 
-    func show(model newModel: TranscriptViewerModel) {
+    /// The note whose transcript the window shows now (nil when closed).
+    var openBase: String? { model?.base }
+
+    /// `tourHint`: opened by the tour's Show Me, so the window shows `TourTranscriptTarget.hint` for a few seconds or until
+    /// the first click in it. View state only: nothing is stored.
+    func show(model newModel: TranscriptViewerModel, tourHint: Bool = false) {
         if let old = model, old.dirty { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        endTourHint()
         model?.shutdown()
         model = newModel
         if window == nil {
@@ -181,6 +236,31 @@ final class TranscriptWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        if tourHint { beginTourHint(on: newModel) }
+    }
+
+    // MARK: Tour hint
+
+    private var hintTask: Task<Void, Never>?
+    private var hintMonitor: Any?
+
+    private func beginTourHint(on model: TranscriptViewerModel) {
+        model.tourHintVisible = true
+        hintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(TourTranscriptTarget.hintSeconds * 1_000_000_000))
+            if !Task.isCancelled { self?.endTourHint() }
+        }
+        // The first click (left or right) inside this window ends it; clicks elsewhere in the app do not.
+        hintMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, event.window === self.window { self.endTourHint() }
+            return event
+        }
+    }
+
+    private func endTourHint() {
+        hintTask?.cancel(); hintTask = nil
+        if let m = hintMonitor { NSEvent.removeMonitor(m); hintMonitor = nil }
+        model?.tourHintVisible = false
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { confirmUnsavedEdits() }
@@ -208,6 +288,7 @@ final class TranscriptWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        endTourHint()
         model?.shutdown()
         model = nil
         window?.contentViewController = nil

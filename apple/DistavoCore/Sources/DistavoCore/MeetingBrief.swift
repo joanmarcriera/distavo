@@ -76,15 +76,24 @@ public enum MeetingBrief {
         return zip(x, y).allSatisfy { $0 == $1 || oneOff($0, $1) }
     }
 
-    /// One entry per asked name, in the order asked; two spellings of one person give one entry.
+    /// One entry per asked name, in the order asked; two spellings of one person give one entry. `cache` lets a caller
+    /// that asks often (the day board) skip re-reading notes whose files did not change.
     public static func entries(for names: [String], notesDir: URL, workDir: URL, ownerName: String = "",
-                               glossary: NameGlossary = NameGlossary(), timeZone: TimeZone = .current) -> [Entry] {
+                               glossary: NameGlossary = NameGlossary(), timeZone: TimeZone = .current,
+                               cache: NotesLibraryCache? = nil) -> [Entry] {
         let pages = PeoplePages.known(notesDir: notesDir)
         var spellings: [String: String] = [:]
         for p in pages { for s in [p.name] + p.aliases where spellings[s.lowercased()] == nil { spellings[s.lowercased()] = p.name } }
         let people = PeoplePages.collect(notesDir: notesDir, workDir: workDir, ownerName: ownerName, glossary: glossary,
-                                         known: spellings, timeZone: timeZone)
+                                         known: spellings, timeZone: timeZone, cache: cache)
         let open = ActionItems.scan(notesDir: notesDir).flatMap(\.items)
+        return entries(for: names, pages: pages, people: people, open: open)
+    }
+
+    /// The same, from what a caller has already read: the people pages, `PeoplePages.collect`'s people and the open
+    /// items of the notes (`ActionItems.scan`). The day board reads them once for all its people.
+    public static func entries(for names: [String], pages: [PeoplePages.Known], people: [PeoplePages.Person],
+                               open: [ActionItem]) -> [Entry] {
         var out: [Entry] = [], seen = Set<String>()
         for asked in names {
             var page = PeoplePages.page(for: asked, in: pages)

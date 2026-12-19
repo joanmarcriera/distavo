@@ -172,6 +172,14 @@ public struct NoteContext: Equatable, Sendable {
     /// `summarise.verify_steps` on an Ollama target (`StepVerifier`, D059): the prompt asks for a quote per plan
     /// step and the note is checked. false = prompt and note byte-identical.
     public var verifySteps: Bool = false
+    /// Facts-first only: write a ledger of at most this many rows and put the notes first in priority
+    /// (`SummaryCompleteness`, the one retry after an answer that never got past its ledger). nil = the prompt is byte-identical.
+    public var ledgerRowCap: Int?
+    /// Filled by the summariser that ran (the Ollama client sets it from `done_reason`); never part of the prompt.
+    public let outputProbe = SummaryOutputProbe()
+    /// Facts-first only: the last attempt asks for the notes with no facts ledger at all (`SummaryCompleteness.removeLedgerInstructions`),
+    /// after the capped retry failed too. false = the prompt is byte-identical.
+    public var ledgerless = false
 
     public init(noteOwner: String, userSpeaker: String, participants: String? = nil,
                 meetingDate: Date? = nil, promptStyle: Prompt.Style = .classic,
@@ -194,7 +202,8 @@ public struct NoteContext: Equatable, Sendable {
                      participants: participants, style: promptStyle, meetingDate: meetingDate,
                      noteLanguage: noteLanguage, customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees,
                      template: template, scratchpad: scratchpad,
-                     truncated: recordingMayBeTruncated, pinOwnerName: pinOwnerName, verifySteps: verifySteps)
+                     truncated: recordingMayBeTruncated, pinOwnerName: pinOwnerName, verifySteps: verifySteps,
+                     ledgerRowCap: ledgerRowCap, ledgerless: ledgerless)
     }
 }
 
@@ -290,8 +299,11 @@ public struct PipelineDeps {
                 guard case let .ollama(url, model) = target else {
                     throw OllamaError("On-device summarisation is not available in this build.")
                 }
-                return try await ollama.generate(url: url, model: model,
-                                                 prompt: context.prompt(transcript: transcript), options: options)
+                let answer = try await ollama.generateDetailed(url: url, model: model,
+                                                               prompt: context.prompt(transcript: transcript), options: options)
+                // `done_reason` "length" reaches the pipeline through the context (2026-12-18).
+                context.outputProbe.record(hitLimit: answer.hitOutputLimit, outputTokens: answer.outputTokens)
+                return answer.text
             })
     }
 }
@@ -697,7 +709,7 @@ public enum Pipeline {
             // only uses it for "auto") so `ProcessResult`
             // always reports it when available — `retryTranscribeBigger`
             // needs it regardless of the note-language setting (#2205).
-            let dominantCode = dominantLanguageCode(from: result)
+            let dominantCode = dominantLanguageCode(from: result, spokenLanguages: transcribeConfig.spokenLanguages)
 
             let cleanedOnce = TranscriptCleaner.clean(
                 TranscriptCleaner.segments(from: result), replacements: transcribeConfig.replacements)
@@ -706,7 +718,7 @@ public enum Pipeline {
             let clean = guarded.text
             GuardReport.store(guarded.flagged, workDir: workDir, base: base)
             // D082: what the top-of-note warnings block can say (used only with `notes.warnings_on_top`).
-            let noteWarnings = NoteWarnings.Signals(wordsRemoved: guarded.flagged,
+            var noteWarnings = NoteWarnings.Signals(wordsRemoved: guarded.flagged,
                                                     unsureLanguage: NoteWarnings.unsureLanguage(transcribeResult: result,
                                                                                                 spokenLanguages: transcribeConfig.spokenLanguages),
                                                     dayMode: dayModeNote)
@@ -900,8 +912,11 @@ public enum Pipeline {
             var languageRetried = false             // #3585: the one retry for a note in the wrong language
             var summaryOptions = config.summarise.options   // #4011: stiffened for the one retry after a repetition collapse
             var summariseInput: String?             // #4011: the merged part notes on the chunked third attempt
+            var summaryVerdict = SummaryCompleteness.Verdict.complete   // 2026-12-18: of the last attempt
             func summariseAttempt() async throws -> (text: String, failures: [String]) {
+                context.outputProbe.reset()
                 let raw = try await deps.summarise(summariseInput ?? clean, target, summaryOptions, context)
+                let hitLimit = context.outputProbe.hitLimit
                 // A rare edge case (the ledger only existed in the discarded
                 // preamble): print rather than writing to the real
                 // ActivityLog file, so a unit test exercising it never
@@ -914,6 +929,8 @@ public enum Pipeline {
                     noteMeta = NoteMeta.extract(from: cleaned)
                     cleaned = noteMeta?.body ?? cleaned
                 }
+                // A ledger that ate the answer is judged on the model's own text, before anything is added to it.
+                summaryVerdict = SummaryCompleteness.verdict(cleaned, context: context, hitLimit: hitLimit)
                 // Typed scratchpad lines (#2949) reach the note even if the model ignored them.
                 if let pad = context.scratchpad { cleaned = pad.ensureHighlights(in: cleaned) }
                 // Post-summary checks shared with regenerate (1.19): may rewrite the text and add footer notes.
@@ -931,6 +948,7 @@ public enum Pipeline {
                    let note = NoteLanguageCheck.footerNote(requested: requested, text: cleaned) {
                     checked.notes.append(note)
                 }
+                checked.notes.append(contentsOf: SummaryCompleteness.notes(summaryVerdict, stage: SummaryCompleteness.stage(of: context)))
                 // Key moments (#2950) are appended after the model and excluded from validation.
                 // Note order (see `NoteAssembly`): frontmatter, body with Highlights, Key moments,
                 // Tracked terms, provenance footer. `noteBody` is the body INCLUDING Key moments.
@@ -960,6 +978,42 @@ public enum Pipeline {
                 context.summaryNotes.append(Pipeline.partedSummaryNote(parts: long.parts))
             }
             var (noteText, failures) = try await summariseAttempt()
+            // 2026-12-18: an answer that never got past its facts ledger (or hit the output limit before its sections)
+            // is not a finished note: one retry with a capped ledger, BEFORE the same-prompt retry below (which would
+            // spend the whole output budget on the same ledger again). The retry replaces the first answer only if
+            // it is usable and better; either way what is written says so (footer, and a "Check this note" block).
+            if SummaryCompleteness.worthALedgerRetry(summaryVerdict, failures: failures, alreadyCapped: context.ledgerRowCap != nil) {
+                let keep = (noteText, failures, noteBody, noteFooter, noteMeta, summaryVerdict)
+                context.ledgerRowCap = SummaryCompleteness.retryLedgerRows
+                var retried: (text: String, failures: [String])?
+                do { retried = try await summariseAttempt() }
+                catch is CancellationError { throw CancellationError() }
+                catch { retried = nil }   // a refused or failed retry never costs the note the first answer already is
+                if let r = retried, SummaryCompleteness.retryIsBetter(failures: r.failures, verdict: summaryVerdict,
+                                                                      than: keep.1, verdict: keep.5) {
+                    (noteText, failures) = (r.text, r.failures)
+                } else {
+                    (noteText, failures, noteBody, noteFooter, noteMeta, summaryVerdict) = keep
+                    context.ledgerRowCap = nil
+                }
+            }
+            // Still incomplete: one last attempt asking for the notes WITHOUT a facts ledger. If it is complete it is the note,
+            // with a plain footer sentence that the ledger was left out; if not, the best answer so far is kept with the warning.
+            if SummaryCompleteness.worthALedgerlessRetry(summaryVerdict, failures: failures, context: context) {
+                let keep = (noteText, failures, noteBody, noteFooter, noteMeta, summaryVerdict)
+                context.ledgerless = true
+                var retried: (text: String, failures: [String])?
+                do { retried = try await summariseAttempt() }
+                catch is CancellationError { throw CancellationError() }
+                catch { retried = nil }
+                if let r = retried, SummaryCompleteness.retryIsBetter(failures: r.failures, verdict: summaryVerdict,
+                                                                      than: keep.1, verdict: keep.5) {
+                    (noteText, failures) = (r.text, r.failures)
+                } else {
+                    (noteText, failures, noteBody, noteFooter, noteMeta, summaryVerdict) = keep
+                    context.ledgerless = false
+                }
+            }
             // A truncated/empty response gets one retry with the same
             // prompt — Ollama occasionally cuts a response short with no
             // thrown error (a genuinely-thrown empty response already fails
@@ -1054,6 +1108,7 @@ public enum Pipeline {
                                      detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
             }
             // Frontmatter / tracked terms (#2954); the unchanged text with default settings.
+            noteWarnings.incompleteSummary = summaryVerdict.incomplete
             noteText = composeNote(
                 body: noteBody, footer: noteFooter, meta: noteMeta, config: config, context: context,
                 sourceName: path.lastPathComponent, timed: timedForNote, cleanTranscript: clean,
@@ -1275,13 +1330,23 @@ public enum Pipeline {
     /// or nil when the transcribe result carries no detections (the server
     /// path, or the built-in engine outside Automatic mode). Feeds
     /// `NoteContext.noteLanguage` when the note language resolves to "auto".
-    static func dominantLanguageCode(from transcribeResult: [String: Any]) -> String? {
+    ///
+    /// "Languages I speak" (2026-12-17): when the owner listed languages and the top detection is not one of
+    /// them ("nn" for accented English), the router transcribed in another language, so the note follows that
+    /// one: the code the engine path put in `language_code` (`AppPipelineDeps`), else English. An empty list
+    /// changes nothing.
+    static func dominantLanguageCode(from transcribeResult: [String: Any], spokenLanguages: [String] = []) -> String? {
         let detections: [(code: String, probability: Double)] =
             (transcribeResult["detections"] as? [[String: Any]] ?? []).compactMap { entry in
                 guard let code = entry["code"] as? String else { return nil }
                 return (code: code, probability: entry["probability"] as? Double ?? 0)
             }
-        return detections.max(by: { $0.probability < $1.probability })?.code
+        guard let top = detections.max(by: { $0.probability < $1.probability })?.code else { return nil }
+        let spoken = EngineRouter.normalisedSpokenLanguages(spokenLanguages)
+        guard !spoken.isEmpty, !spoken.contains(top) else { return top }
+        if let used = (transcribeResult["language_code"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased(),
+           !used.isEmpty { return used }
+        return "en"
     }
 
     /// Builds the note's provenance footer from the transcribe result's
@@ -1363,8 +1428,7 @@ public enum Pipeline {
         for (i, part) in parts.enumerated() {
             try Task.checkCancellation()
             do {
-                let raw = try await summarise(part, target, options, context)
-                let note = SummaryCleaner.stripLeakedWorkingSteps(raw) { print("[Distavo] \($0)") }
+                let note = try await summarisePart(part, target: target, options: options, context: context, summarise: summarise)
                 if SummaryValidator.validate(note).isEmpty { partNotes.append(note) }
                 else { print("[Distavo] part \(i + 1)/\(parts.count) rejected; left out of the merge") }
             } catch is CancellationError { throw CancellationError()
@@ -1372,6 +1436,38 @@ public enum Pipeline {
             } catch { print("[Distavo] part \(i + 1)/\(parts.count) failed (\(error.localizedDescription)); left out of the merge") }
         }
         return partNotes.isEmpty ? nil : EmbeddedSummaryPrompt.merge(partials: partNotes)
+    }
+
+    /// One part's note. A part whose answer never got past its facts ledger gets one retry with a capped ledger, and
+    /// whatever comes back has its ledger limited to `retryLedgerRows`: ledger-only parts must not crowd the
+    /// summary out of the merged input (2026-12-18, `SummaryCompleteness`).
+    private static func summarisePart(
+        _ part: String, target: SummariseTarget, options: SummariseOptions, context: NoteContext,
+        summarise: (String, SummariseTarget, SummariseOptions, NoteContext) async throws -> String
+    ) async throws -> String {
+        func run(_ ctx: NoteContext) async throws -> (note: String, incomplete: Bool) {
+            ctx.outputProbe.reset()
+            let raw = try await summarise(part, target, options, ctx)
+            let note = SummaryCleaner.stripLeakedWorkingSteps(raw) { print("[Distavo] \($0)") }
+            return (note, SummaryCompleteness.verdict(note, context: ctx, hitLimit: ctx.outputProbe.hitLimit).incomplete)
+        }
+        var result = try await run(context)
+        if result.incomplete {
+            var capped = context
+            capped.ledgerRowCap = SummaryCompleteness.retryLedgerRows
+            do { result = try await run(capped) }
+            catch is CancellationError { throw CancellationError() }
+            catch { /* the first answer stands */ }
+            // Still no sections: one last attempt without a ledger (the same step as in `processOne`).
+            if result.incomplete {
+                var bare = context
+                bare.ledgerless = true
+                do { result = try await run(bare) }
+                catch is CancellationError { throw CancellationError() }
+                catch { /* the best answer so far stands */ }
+            }
+        }
+        return SummaryCompleteness.capLedger(result.note, rows: SummaryCompleteness.retryLedgerRows).text
     }
 
     /// For a transcript too long for the Ollama context (#6759): the merged part notes to summarise instead,

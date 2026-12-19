@@ -55,7 +55,8 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
                     "live assist", "live text", "cue card", "catch me up", "ask about the call", "notice", "consent",
                     "open question", "talk balance", "talk share", "monologue", "points to cover", "talking points", "checklist",
                     "scheduled", "schedule", "calendar", "auto-record", "auto record", "digest", "morning", "remind", "overrun",
-                    "today's meetings", "new meeting", "back to back", "split", "mark new meeting"]
+                    "today's meetings", "new meeting", "back to back", "split", "mark new meeting",
+                    "cockpit", "board", "objectives", "today's plan"]
         case .transcription:
             return ["engine", "model", "whisper", "whisperx", "parakeet", "language", "spoken", "catalan",
                     "language pack", "speakers", "diarize", "download", "benchmark", "disk",

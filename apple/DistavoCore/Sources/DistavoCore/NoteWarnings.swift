@@ -26,9 +26,13 @@ public enum NoteWarnings {
         public var unsureLanguage: String?
         /// Day mode kept this session without knowing that the owner was in it (`DayModeVoiceCheck.keptNote`).
         public var dayMode: String?
+        /// The summary never got past its facts ledger or hit the output limit before its sections
+        /// (`SummaryCompleteness`): shown even when `notes.warnings_on_top` is off, because a note with no summary must not look finished.
+        public var incompleteSummary: Bool
 
         public init(truncated: Bool = false, wordsRemoved: Int = 0, nameGroups: [[String]] = [],
-                    unsureLanguage: String? = nil, dayMode: String? = nil) {
+                    unsureLanguage: String? = nil, dayMode: String? = nil, incompleteSummary: Bool = false) {
+            self.incompleteSummary = incompleteSummary
             self.truncated = truncated; self.wordsRemoved = wordsRemoved
             self.nameGroups = nameGroups; self.unsureLanguage = unsureLanguage
             self.dayMode = dayMode
@@ -40,6 +44,7 @@ public enum NoteWarnings {
     /// One plain-words bullet per warning, in the fixed order.
     public static func bullets(_ s: Signals) -> [String] {
         var out: [String] = []
+        if s.incompleteSummary { out.append(SummaryCompleteness.warning) }
         if s.truncated {
             out.append("The recording may have stopped before the call ended: the last sentence is unfinished, so the end of the meeting may be missing.")
         }

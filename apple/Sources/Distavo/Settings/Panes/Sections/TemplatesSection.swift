@@ -28,7 +28,7 @@ struct TemplatesSection: View {
     private var bundled: [SummaryTemplate] { SummaryTemplateCatalog.bundledTemplates }
 
     var body: some View {
-        Section("Templates") {
+        TourSection("Templates", anchor: "templates") {
             Picker("Note template", selection: $model.draft.summarise.template) {
                 Text("None (standard notes)").tag("")
                 Text("Auto (from the participants)").tag(SummaryTemplateCatalog.autoID)

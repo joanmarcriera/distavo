@@ -199,7 +199,8 @@ final class AppTourTests: XCTestCase {
     /// A menu item quoted in a step is written as the menu writes it: with its ellipsis.
     func testMenuNamesCarryTheirEllipsis() throws {
         let stems = ["Processing Queue", "Process a recording with", "Meeting Brief", "Merge People", "Name Voices",
-                     "Open Action Items", "Today's Meetings", "Quick Notes", "Take the Tour", "What's New in This Version"]
+                     "Open Action Items", "Today's Meetings", "Quick Notes", "Take the Tour", "What's New in This Version",
+                     "Set Up Distavo", "Name This Speaker"]
         for s in TourCatalog.steps {
             for stem in stems {
                 var from = s.body.startIndex
@@ -233,9 +234,14 @@ final class AppTourTests: XCTestCase {
     }
 
     func testWhatsNewStepsRespectBothEnds() {
-        // Catalogue steps are 1.24.0: a window that ends before them, or starts at them, holds none.
+        // Catalogue steps are 1.24.0 and 1.25.0: a window that ends before them, or starts after them, holds none.
         XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.20.0")!, upTo: TourVersion("1.23.9")!, edition: .direct).isEmpty)
-        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.24.0")!, upTo: TourVersion("1.30.0")!, edition: .direct).isEmpty)
+        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.25.0")!, upTo: TourVersion("1.30.0")!, edition: .direct).isEmpty)
+        // Starting at 1.24.0 holds the 1.25.0 steps only; ending at 1.24.0 holds the 1.24.0 ones only.
+        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.24.0")!, upTo: TourVersion("1.30.0")!, edition: .direct)
+            .allSatisfy { $0.since == "1.25.0" })
+        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.20.0")!, upTo: TourVersion("1.24.0")!, edition: .direct)
+            .allSatisfy { $0.since == "1.24.0" })
     }
 
     func testSameVersionAndDowngradeAreNothing() {
@@ -246,7 +252,7 @@ final class AppTourTests: XCTestCase {
     }
 
     func testUpgradeWithNoStepsInBetweenIsNothing() {
-        XCTAssertEqual(plan("1.30.0", lastSeen: "1.24.0"), .nothing)
+        XCTAssertEqual(plan("1.30.0", lastSeen: "1.25.0"), .nothing)
     }
 
     func testOptingOutSuppressesOnlyTheAutomaticWhatsNew() {
@@ -368,7 +374,7 @@ final class AppTourTests: XCTestCase {
 
     func testSettingsActionsPointAtPanesVisibleInTheEditionsOfTheStep() {
         for s in TourCatalog.steps {
-            guard case .settings(let pane) = s.action else { continue }
+            guard case .settings(let pane, _) = s.action else { continue }
             for e in s.editions {
                 XCTAssertTrue(SettingsPane.visible(hasUpdates: e == .direct).contains(pane), "\(s.id) in \(e)")
             }
@@ -410,5 +416,90 @@ final class AppTourTests: XCTestCase {
         XCTAssertTrue(step.editions.contains(.direct) && step.editions.contains(.setapp))
         XCTAssertFalse(ids(plan("1.24.0", lastSeen: "1.23.0", edition: .appStore)).contains("convert-16bit"))
         XCTAssertTrue(ids(plan("1.24.0", lastSeen: "1.23.0", edition: .direct)).contains("convert-16bit"))
+    }
+
+    // MARK: 1.25.0
+
+    private func steps125(_ e: TourEdition) -> [TourStep] {
+        TourCatalog.whatsNewSteps(after: TourVersion("1.24.0")!, upTo: TourVersion("1.25.0")!, edition: e)
+    }
+
+    func testRelease125HasItsFiveStepsInTheRightEditions() {
+        let all = TourCatalog.steps.filter { $0.since == "1.25.0" }
+        XCTAssertEqual(Set(all.map(\.id)), ["day-board", "heard-today", "speaker-colours", "obsidian-days", "setup-journey"])
+        XCTAssertTrue(all.allSatisfy { !$0.inFullTour })
+        XCTAssertEqual(Set(steps125(.direct).map(\.id)), Set(all.map(\.id)))
+        for e in [TourEdition.appStore, .setapp] {
+            XCTAssertEqual(Set(steps125(e).map(\.id)), ["speaker-colours", "obsidian-days", "setup-journey"], "\(e)")
+        }
+    }
+
+    func testDayBoardStepsAreDirectOnlyAndNameTheExactSettingsPlace() throws {
+        let board = try XCTUnwrap(TourCatalog.steps.first { $0.id == "day-board" })
+        let heard = try XCTUnwrap(TourCatalog.steps.first { $0.id == "heard-today" })
+        for s in [board, heard] {
+            XCTAssertEqual(s.editions, [.direct], s.id)
+            XCTAssertEqual(s.action, .settings(.recording, anchor: "day-board"), s.id)
+            XCTAssertTrue(s.body.contains("Settings > Recording > Day board"), s.id)
+            XCTAssertTrue(s.body.contains("Off until") || s.body.contains("off until"), "says it is off by default: \(s.id)")
+        }
+        XCTAssertTrue(board.body.contains("Show the Day Board window"))
+        XCTAssertTrue(heard.body.contains("Offer ticks and a plan from what I said"))
+        XCTAssertTrue(heard.body.contains("without your click") || heard.body.contains("nothing is ticked"))
+    }
+
+    func testTheObsidianDayPageStepNamesTheToggleAndSection() throws {
+        let s = try XCTUnwrap(TourCatalog.steps.first { $0.id == "obsidian-days" })
+        XCTAssertTrue(s.body.contains("Keep a page for each day in the vault"))
+        XCTAssertTrue(s.body.contains("Settings > Notes"))
+        XCTAssertTrue(s.body.contains("Obsidian & frontmatter"))
+        XCTAssertEqual(s.action, .settings(.notes, anchor: "obsidian"))
+    }
+
+    func testTheSpeakerStepNamesTheContextMenuItemsAndTheOwnerNameSetting() throws {
+        // The menu items and the owner-name rule moved from the paragraph into the step's points (`TourTeachesTests`
+        // checks them per edition); the paragraph now says where to click.
+        let s = try XCTUnwrap(TourCatalog.steps.first { $0.id == "speaker-colours" })
+        let text = s.body + " " + s.points(for: .direct).joined(separator: " ")
+        XCTAssertTrue(text.contains("Name This Speaker\u{2026}") && text.contains("This Is Me"))
+        XCTAssertTrue(text.contains("Note owner") && text.contains("Settings > Notes"), "This Is Me uses the note owner name")
+        XCTAssertTrue(text.contains("left out while that is empty"), "SpeakerNaming.plan leaves it out for an empty owner")
+        XCTAssertEqual(SpeakerNaming.plan(label: "SPEAKER_00", noteOwner: "", voiceProfilesOn: false).items, [.nameThisSpeaker])
+        XCTAssertFalse(s.body.lowercased().contains("voiceprint"), "the App Store edition has this step")
+        XCTAssertFalse(s.points(for: .appStore).joined().lowercased().contains("voiceprint"))
+    }
+
+    func testTheSetupStepOpensTheJourneyAndNamesTheHelpItem() throws {
+        let s = try XCTUnwrap(TourCatalog.steps.first { $0.id == "setup-journey" })
+        XCTAssertEqual(s.action, .setup)
+        XCTAssertTrue(s.body.contains("Help > Set Up Distavo\u{2026}"))
+        XCTAssertTrue(s.body.contains("nothing is on until you tick it"))
+    }
+
+    func testUpgradeFrom124ShowsOnlyThe125Steps() {
+        let p = plan("1.25.0", lastSeen: "1.24.0")
+        XCTAssertEqual(Set(ids(p)), ["day-board", "heard-today", "speaker-colours", "obsidian-days", "setup-journey"])
+        XCTAssertEqual(Set(ids(plan("1.25.0", lastSeen: "1.24.0", edition: .appStore))), ["speaker-colours", "obsidian-days", "setup-journey"])
+    }
+
+    func testUpgradeFrom123ShowsBoth124And125Steps() {
+        let got = Set(ids(plan("1.25.0", lastSeen: "1.23.0")))
+        XCTAssertTrue(got.contains("schedule") && got.contains("day-board"))
+    }
+
+    func testOnDemandWhatsNewOf125IsTheNewSteps() {
+        let direct = TourPlanner.onDemandWhatsNew(current: "1.25.0", edition: .direct)
+        XCTAssertTrue(direct.allSatisfy { $0.since == "1.25.0" })
+        XCTAssertEqual(direct.count, 5)
+    }
+
+    func testTheFullTourDoesNotGrowWithRelease125() {
+        for e in TourEdition.allCases { XCTAssertTrue(TourCatalog.fullTour(edition: e).allSatisfy { $0.since == nil }, "\(e)") }
+    }
+
+    func testTheAppStoreEditionNeverGetsAStepNamingDirectOnlyThings() {
+        for s in steps125(.appStore) {
+            XCTAssertFalse(s.body.contains("Day Board") || s.body.contains("Day board") || s.body.contains("Heard today"), s.id)
+        }
     }
 }

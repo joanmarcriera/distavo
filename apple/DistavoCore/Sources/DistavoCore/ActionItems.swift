@@ -238,6 +238,11 @@ public enum ActionItems {
     /// Callers must serialise toggles on the same note (`WatcherController`).
     public static func toggle(item: ActionItem, to done: Bool) throws {
         let url = URL(fileURLWithPath: item.notePath).resolvingSymlinksInPath()
+        // A day file (`notes/days/`, the Day Board's objectives) is also replaced by the board under `DayPlan.lock`:
+        // a tick from here must not land between that read and replace (recursive: the board's own tick holds it).
+        let isDayFile = [URL(fileURLWithPath: item.notePath), url].contains { $0.deletingLastPathComponent().lastPathComponent == DayPlan.folderName }
+        if isDayFile { DayPlan.lock.lock() }
+        defer { if isDayFile { DayPlan.lock.unlock() } }
         let data: Data
         do { data = try Data(contentsOf: url) } catch {
             throw ActionItemsError.unreadable("Could not read the note: \(error.localizedDescription)")

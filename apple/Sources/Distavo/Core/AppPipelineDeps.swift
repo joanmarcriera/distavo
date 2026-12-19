@@ -124,6 +124,9 @@ extension PipelineDeps {
             // these, so it never gets a footer.
             result["engine"] = decision.model.displayName
             result["language_used"] = NoteProvenance.languageUsed(decision)
+            // The language code the transcription really used: the note language follows it when the detector's
+            // top language is not one of "Languages I speak" (`Pipeline.dominantLanguageCode`).
+            if let hint = decision.languageHint, !hint.isEmpty { result["language_code"] = hint }
             if let recommendation = decision.recommendation { result["recommendation"] = recommendation }
             if needsDetection {
                 result["detections"] = detections.map { ["code": $0.code, "probability": Double($0.probability)] }

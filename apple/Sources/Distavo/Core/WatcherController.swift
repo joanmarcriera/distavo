@@ -100,6 +100,12 @@ final class WatcherController: ObservableObject {
     lazy var dayMapRuntime = DayMapRuntime()
     /// "Day Map…" in the menu: a cut day is in memory or its records are on disk, and the option is on.
     @Published var dayMapAvailable = false
+    #if EDITION_DIRECT
+    /// The day board's window state and scans (WatcherController+DayBoard.swift); idle while `cockpit.day_board` is off.
+    lazy var dayBoardRuntime = DayBoardRuntime()
+    /// "Day Board…" in the menu: follows `cockpit.day_board`.
+    @Published var dayBoardAvailable = false
+    #endif
     private let needsOnboarding: Bool
     private let activityLog = ActivityLog()
 
@@ -120,7 +126,7 @@ final class WatcherController: ObservableObject {
     static func intervalLabel(_ seconds: Int) -> String {
         seconds % 60 == 0 ? "\(seconds / 60)m" : "\(seconds)s"
     }
-    private static let onboardedKey = "distavo.didOnboard"
+    static let onboardedKey = "distavo.didOnboard"
     private static let lastDetectedKey = "distavo.lastDetectedLanguages"
 
     private static let localNetWarnedKey = "distavo.didWarnLocalNetwork"
@@ -258,6 +264,9 @@ final class WatcherController: ObservableObject {
         wireSchedule(notifier: notifier)   // scheduled recording: notification buttons + the tick (off unless enabled)
         wireNamesLater()   // Ask Me Later reminders and the dropped-file question
         wireDayMap()   // the day map's window; nothing happens unless `recording.day_map` is on
+        #if EDITION_DIRECT
+        wireDayBoard()   // the day board; nothing happens unless `cockpit.day_board` is on
+        #endif
         capture.applyRecordHotkeyConfig()   // #4001: the global start/stop shortcut, from launch
         notifier.requestAuthorization()
         scanTask = Task { [weak self] in await self?.runAfterLaunch() }
@@ -265,18 +274,34 @@ final class WatcherController: ObservableObject {
 
     private func runAfterLaunch() async {
         applySandboxFoldersIfNeeded()
+        // Which windows a launch opens is decided by `LaunchPlanner` (DistavoCore, `LaunchPlannerTests`), nowhere else.
+        // `needsOnboarding` was computed in init, before the key below was written.
+        let launch = launchPlan(didOnboard: !needsOnboarding)
+        var tourWaitsForSetup = false
         if needsOnboarding {
-            SettingsWindowController.shared.show(self)
+            // First launch: the setup journey (docs/setup-journey.md) is shown INSTEAD of the Settings window, and the
+            // tour decision runs when it closes. Not shown (a test home, or it was shown before): Settings, as before.
+            if launch.windows.first == .journey {
+                tourWaitsForSetup = true
+                showSetupAtFirstLaunch { [weak self] in
+                    guard let self else { return }
+                    // Onboarded only now: a quit while the journey was open leaves the next launch a first run (Settings
+                    // and the full tour; the journey itself is not repeated, `setup.journeyShown` is already set).
+                    self.markOnboarded()
+                    self.showTourAtLaunch(launch.tour)
+                }
+            } else {
+                SettingsWindowController.shared.show(self)
+            }
             notifier.notify(title: "Welcome to Distavo",
                             body: config.transcribe.backend == "embedded"
                                 ? "Transcription runs on this Mac out of the box. Add your Ollama server (for summaries) in Settings to begin."
                                 : "Choose your folders and point Distavo at your WhisperX & Ollama servers to begin.")
-            UserDefaults.standard.set(true, forKey: Self.onboardedKey)
+            if !tourWaitsForSetup { markOnboarded() }
         }
         // The app tour (docs/app-tour.md): the full tour for a new user, in front of the Settings window opened
-        // above; what's new once per version for everybody else. `needsOnboarding` was computed in init, before
-        // the key above was written.
-        maybeShowTourAtLaunch(firstRun: needsOnboarding)
+        // above; what's new once per version for everybody else.
+        if !tourWaitsForSetup { showTourAtLaunch(launch.tour) }
         seedLastNoteFromDisk()
         refreshFailedRecordings()
         announceInterrupted()   // #6759
@@ -535,17 +560,20 @@ final class WatcherController: ObservableObject {
         let avoiding = [config.notesDir, config.recordingsDir].map(Config.resolvePath)
         Task.detached(priority: .utility) { [weak self] in
             let title = NoteMeta.loadTitle(workDir: workDir, base: base)
-            let outcome = SandboxFolders.withVaultAccess(path: notes.vaultDir) { path -> VaultExport.Outcome in
+            let (outcome, daily) = SandboxFolders.withVaultAccess(path: notes.vaultDir) { path -> (VaultExport.Outcome, VaultDailyPage.Outcome) in
                 var scoped = notes
                 scoped.vaultDir = path
-                return VaultExport.export(note: note, base: base, notes: scoped, workDir: workDir,
-                                          title: title, avoiding: avoiding)
+                let copied = VaultExport.export(note: note, base: base, notes: scoped, workDir: workDir,
+                                                title: title, avoiding: avoiding)
+                // The day page (`+VaultDaily`, off unless `notes.vault_daily_page`): only after a copy that is in the vault.
+                return (copied, Self.refreshVaultDailyPage(after: copied, base: base, notes: scoped, workDir: workDir))
             }
             await MainActor.run { [weak self] in
                 self?.log("Vault copy of \(base): \(outcome.message)")
                 if case .skipped(let why) = outcome {
                     self?.notifier.notify(title: "Note not copied to your vault", body: "\(base): \(why)")
                 }
+                self?.reportVaultDailyPage(daily, base: base)
             }
         }
     }
@@ -641,6 +669,9 @@ final class WatcherController: ObservableObject {
             exportToVault(result)
             autoExportSalesCall(result)
             refreshPeoplePagesAfterNote()
+            #if EDITION_DIRECT
+            refreshDayBoardAfterNote()
+            #endif
             #if !EDITION_APPSTORE
             offerToNameVoices(afterNote: result.base)   // #2944: who were the two who spoke most?
             #endif
@@ -1159,6 +1190,9 @@ final class WatcherController: ObservableObject {
         configureSchedule()
         rearmAskLaterTimer()   // follows recording.ask_later: stops the timer and hides the menu item when off
         refreshDayMapAvailability()   // follows recording.day_map: the "Day Map…" menu item
+        #if EDITION_DIRECT
+        refreshDayBoardAvailability()   // follows cockpit.day_board: the menu item, and the window closes when it goes off
+        #endif
         capture.applyKeyMomentHotkeyConfig()   // #2950: live hotkey changes
         persist()
         if newConfig.summarise.allowLocalFallback && !wasAllowed { deferredBases.removeAll() }

@@ -1,12 +1,5 @@
-• Scheduled recording: Distavo can read your calendar and remind you when a meeting starts, or start the recording for you. A morning notification says how many meetings you have, and Today's Meetings in the menu lets you choose for each one. Off until you switch it on in Settings, Recording.
-• Live assist, for English meetings on Apple silicon: while you record, a panel shows the call as text, brings up your own cue cards, gives a "Catch me up" of the last minutes and answers questions about the call so far with your own Ollama. It can pin the question you were just asked, show your share of the talking, and tick the points you wanted to cover in Quick Notes.
-• Two new note sections, worked out without a model: conversation statistics and questions asked (Settings, Notes).
-• Ask Me Later: after back-to-back calls the note is written at once and Distavo asks who was in the meeting later; your answer updates the note. It can also ask who is in a recording you drop into the folder.
-• Mark New Meeting: when one call runs straight into the next, mark the moment from the menu. On Stop the recording is cut at each mark and every part gets its own note and speakers.
-• Day map: stop a recording of an hour or more and see where the conversations were. Distavo proposes the cuts; you decide, and each conversation gets its own note. Off until you switch it on in Settings, Recording.
-• A silent microphone is reported a few seconds into the call, with the likely reason and buttons to open the right settings or switch input without stopping the recording.
-• Smaller recordings: new recordings are 16-bit, half the size of before (Full quality stays available in Settings, Recording). Finished 16-bit recordings can be stored in a smaller lossless format, and the menu says when the recordings disk is running low.
-• Safer recording: a recording stops and tells you if the disk no longer accepts audio, and will not start without room for it. A server that is away for a while makes a recording wait instead of fail.
-• Recordings that never got a template choice can use Auto instead of one fixed template (Settings, Notes, Templates).
-• A recording notice you can paste into the call chat when a recording starts.
-• A tour of the app and "What's New" after each update, both in the Help menu.
+• Set Up Distavo: a first-run checklist, also in Help, where you choose the optional pieces: people pages, calendar titles, meeting detection and an Obsidian vault copy. Each says what it does and what it costs, nothing is on until you tick it, and skipping changes nothing.
+• Every speaker has their own colour in the transcript window, and a named person keeps the same colour in every meeting. A right-click on a speaker's name lets you name them or mark them as you.
+• Obsidian: Distavo can keep a page for each day in your vault. Off until you switch it on in Settings, Notes.
+• A tour step for each of these, in What's New in the Help menu.
+• Fixes: a transcript window that is out of date no longer renames a speaker, and the day page keeps your own text, byte order mark and line endings.

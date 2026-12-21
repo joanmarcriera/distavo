@@ -134,6 +134,14 @@ private struct LiveAssistView: View {
         }
     }
 
+    private static func whoColour(_ who: String) -> Color {
+        switch who {
+        case "me": return SpeakerColour.textColor(SpeakerColours.liveMe)
+        case "them": return SpeakerColour.textColor(SpeakerColours.liveOther)
+        default: return .secondary
+        }
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -141,8 +149,10 @@ private struct LiveAssistView: View {
                     ForEach(model.lines) { line in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(verbatim: line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            // Two fixed colours from the transcript palette: "me" and the other side. The word stays
+                            // as text; there is no live matching of individual people.
                             Text(verbatim: line.who).font(.caption.bold())
-                                .foregroundStyle(line.who == "me" ? Color.accentColor : Color.primary)
+                                .foregroundStyle(Self.whoColour(line.who))
                             Text(verbatim: line.text)
                                 .foregroundStyle(line.tentative ? Color.secondary : Color.primary)
                                 .textSelection(.enabled)

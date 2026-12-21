@@ -11,7 +11,7 @@ struct LiveAssistSection: View {
     @State private var folderProblem: String?
 
     var body: some View {
-        Section("Live assist") {
+        TourSection("Live assist", anchor: "live-assist") {
             Toggle("Live assist while recording", isOn: $model.draft.liveAssist.enabled)
                 .withHelp("While the built-in recorder runs, a Live Assist panel shows the call as text as it is spoken, and the helpers below. The live text is thrown away when the recording stops: the note still comes from the finished recording. Not during day mode.")
             SettingCaption("English meetings only for now. Everything stays on this Mac: live text uses the Fast (Parakeet) model, and Catch me up and Ask use your local Ollama server only.")

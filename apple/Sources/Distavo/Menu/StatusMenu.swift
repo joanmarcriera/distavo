@@ -150,6 +150,9 @@ struct StatusMenu: View {
         Button("Notes…") { controller.showNotes() }
         if controller.scheduleMenuVisible { Button("Today's Meetings…") { controller.showTodaysMeetings() } }   // scheduled recording
         if controller.dayMapAvailable { Button("Day Map…") { controller.showDayMap() } }   // day map: only with the option on and a cut day
+        #if EDITION_DIRECT
+        if controller.dayBoardAvailable { Button("Day Board…") { controller.showDayBoard() } }   // cockpit piece 1: only with the option on
+        #endif
         Button("Open last note") { controller.openLastNote() }
             .disabled(!controller.hasLastNote)
         Button("Open Action Items…") { controller.showActionItems() }
@@ -201,6 +204,7 @@ struct StatusMenu: View {
         Menu("Help") {
             Button("Take the Tour…") { controller.showTour() }
             Button("What's New in This Version…") { controller.showWhatsNew() }
+            Button("Set Up Distavo…") { controller.showSetup() }
             Divider()
             Text("Drop or sync recordings into your watch folder — Distavo turns each new one into a Markdown note.")
             Text("Supported: wav, m4a, mp3, opus, ogg, flac, aac, mov, mp4, m4v (not mkv/webm).")

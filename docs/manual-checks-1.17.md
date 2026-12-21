@@ -457,7 +457,7 @@ Settings > Recording > "Ask whether a long recording was two meetings".
 On a COPY of the data (`DISTAVO_TEST_HOME`, see CLAUDE.md "Testing on a copy of the data"), with "Recognise remembered voices" on and saved.
 
 1. **Open.** Settings > Transcription > "Review Voices…" opens the Voices window on "Remembered"; the menu's "Name Voices…" opens the same window on "Not yet named". The App Store build has neither.
-2. **Listen.** Each remembered voice shows up to 5 meetings, newest first; Play starts at that person's longest turn and stops by itself after about 12 s. A meeting whose recording was deleted says "no recording" instead of Play. "Show N more meetings" lists the rest.
+2. **Listen.** Each remembered voice shows up to 5 meetings, newest first; Play starts at a turn of that person with real talk in it and stops by itself after about 12 s. A meeting whose recording was deleted says "no recording" instead of Play. "Show N more meetings" lists the rest.
 3. **Confirm.** A clip badged "named by voice": "That's them" removes the badge, and that person's people page lists the meeting as confirmed.
 4. **Not this person.** Tick one clip, leave the name empty, Apply: the meeting's speaker is `SPEAKER_nn` again in the note's Speakers section and in the transcript window, a `.prev-` backup exists, the status line says how many samples left the voice. Undo: the name is back, still badged if it was.
 5. **Separate.** Tick two clips, type a new name, tick "Recognise them automatically next time", Apply: both meetings carry the new name, the new voice is listed under Remembered, and Undo removes it again.
@@ -787,3 +787,103 @@ Headless tests cover the rule (`DayMap`), the writer (`DayMapCut`) and the windo
 11. Quit while the proposal is open: relaunch, the take is recovered as ONE recording and the people typed in Quick Notes come back. Quit during the cut (a long take): relaunch, the take is recovered whole; hidden `.split-*` temp files may remain; the Day Map menu does not list parts that were never published.
 12. With a scheduled meeting about to start while the proposal is open, the scheduled recording starts (the open window does not count as busy) and the proposal is saved as one quietly.
 13. The toggle appears in Settings > Recording in Direct, App Store and Setapp; no Sparkle or donate text was added.
+
+## Day board (2026-12-17, cockpit piece 1)
+
+On a COPY of the data (`DISTAVO_TEST_HOME`, Debug build, the own-bundle-id copy of the app as in "Review Voices"), with `"cockpit":{"day_board":true}` in the test
+home's config. Open it with `DISTAVO_TEST_OPEN=dayboard` (`DISTAVO_TEST_SHOW_IN_CAPTURE=1` for a screenshot). Headless tests cover the model; these steps are what they cannot.
+
+1. **Off means off.** With the key off there is no "Day Board…" item in the menu, no log line "Day board", and no `notes/days/` folder appears after a day of use.
+2. **On.** Settings > Recording > Day board > switch on and Save: "Day Board…" appears in the menu without a restart; switch off: the item goes and an open window closes.
+3. **Sessions.** Every note of today is a row and a block on the day line within one refresh (30 s at most, at once after a note is written); the count equals "Write Today's Day Log". A recording in the queue shows as a thin line with its state in words; the running recording shows an outlined block ending at the clock.
+4. **People.** Someone you named in a note of today is a card with role and organisation from their page; "They owe", "You owe" and "Also open" are right for an earlier meeting with them. You are never a card. A voice recognised only by the voice model (not confirmed) is not a card.
+5. **Objectives.** Type one and press Return: it appears, and `notes/days/<today>.md` holds `- [ ] ...`. Tick it: only one byte of the file changes (`cmp -l` against a copy). Edit the file in an editor, then type another objective in the board: the board says the file changed and writes nothing; type again after the reload. The same objective typed twice is added once.
+6. **Add to today.** Yesterday's open objectives are offered; "Add to today" puts the line in today's file and yesterday's box becomes `[>]`; Action Items lists it once.
+7. **Action Items.** Open Action Items: each objective of the day file is listed once; ticking it there works.
+8. **Screen sharing.** The window only ASKS macOS to leave it out (`sharingType = .none`; macOS versions and sharing apps differ). Share the screen in each app you use (Zoom, Meet, Teams, QuickTime) and check; if it shows, use Cover. The Cover button (and Control-Option-Command-C inside the window) hides the content; the recording status stays.
+9. **Load.** With the window open during a long processing pass, Distavo stays responsive and the window does not rebuild every 30 s when nothing changed (no repeated work in Activity Monitor while idle). Closing the window stops the 30 s timer.
+10. **Round 2 (18 Dec).** (a) An untitled note's session shows its first highlight or summary line, the file name as tooltip. (b) A person named only by a remembered voice is a card marked "recognised by voice", after the hand-confirmed ones; with `transcribe.voice_profiles` off there is none. (c) Tick a task in "Open from today" and in a person's card: the note's box changes (one byte), the row goes at the next refresh; tick while a recording is being processed: the words "rewriting notes right now" appear, nothing breaks. (d) Leave the window open past midnight: it shows the new day at the next refresh (30 s). (e) Make the day file a symlink into a vault: typing an objective updates the vault file and the link stays.
+11. **Not verified headless:** the look in dark mode and at a narrow width, VoiceOver reading of the day line, and any of this on real data.
+
+## Spoken proposals (2026-12-18, cockpit piece 2; `docs/day-board.md`, spec `docs/superpowers/specs/2026-12-18-spoken-proposals-design.md`)
+Never run with a real recording or the real notes: the core is tested on invented transcripts, the window on nothing. Use a test home (DEBUG build,
+`DISTAVO_TEST_HOME`, `DISTAVO_TEST_OPEN=dayboard`) on a COPY, never the installed Distavo.
+
+1. **Off means off.** With `cockpit.spoken_proposals` off (and with the board off) there is no "Heard today" section, no `cockpit-*.json` in the work folder after a day of use, no "spoken proposals" line in the log, and the board looks as before.
+2. **The switch.** Settings > Recording > Day board: "Offer ticks and a plan from what I said" is greyed while the board is off; switching it on and Save adds the section to an open board without a restart; off removes it.
+3. **Done, three languages.** Record (or copy) a short session in which YOU say "I've sent the proposal to Anna" for an open task "Send the proposal to Anna", then the same in Catalan ("Ja he enviat la proposta al client") and Spanish. Each gives one row after the note is written, with the right time (session start + where in the recording). "Tick" ticks exactly that task (one byte; for a note's task the same scan-lock wait as the Action Items window) and the row goes; "Not this" removes the row and ticks nothing.
+4. **Not yet / question / someone else.** "I haven't sent it yet", "I still need to send the proposal", "Did you send the proposal?" and a colleague saying "I've sent the proposal" give no row. Check on a real two-person call that YOUR label is the one the board treats as you (named in Rename Speakers, or a solo memo); a voice-guessed name is not enough until you confirm it.
+4b. **Reviewed rules.** A task of a 14:00 note is not offered from what you said in an 08:05 memo; "Call Anna" (one content word) is never offered; "if", "once", "could", "almost", "is it done" (no "?"), "Pere sent me ...", "They've finished ..." and "I sent it. No wait, that was the quote" give no row; "esta mañana he terminado el informe de ventas" does.
+5. **Owner label.** On a stereo call capture (`TranscriptMeta.ownerSpeaker` set) your sentences count with no rename; on a diarised call with `SPEAKER_nn` labels and no name for you, nothing is proposed. On a solo memo with an unnamed single label it is (the one guess in the rule: an unnamed solo recording is taken to be yours, only for a recorder take; a dropped file, a who-was-there answer of two or more people, or a calendar event with two or more attendees turns the guess off).
+6. **Plan.** Start a solo memo with "plan for today, ..." (and the Catalan and Spanish cues) and a note with open tasks: "use these N as today's plan" appears; "Use" adds ONE line to the Objectives of `notes/days/<today>.md` (check the file: no `- [ ]` copy of the note's tasks) and the objective is ticked from the board like any other. A memo without a "today" cue (a bare "my plan" is not one), or a call with two speakers, offers nothing. Press "Use" twice quickly: one line only, no banner.
+7. **Answers are kept.** Quit and reopen: answered rows do not come back; an accepted item is not offered again that day even when you untick it. `cockpit-<today>.json` holds ids and outcomes only (open it: no text, no names). Damage it by hand: the section works as if empty and the file is set aside as `.corrupt-<time>` when the next answer is written.
+8. **The log.** Each answer adds one line "Day board: spoken proposals today: N accepted, M dismissed". After a week of real use read the last line of each day: more dismissed than accepted = the stop rule says remove it.
+9. **Cost.** With the board open all day and the option on, an idle board does not re-read transcripts every 30 s (Activity Monitor), and a long day's refresh stays responsive.
+10. **Not verified headless:** the layout of the section at a narrow width and in dark mode, VoiceOver on the buttons, the real hit rate of the keyword match on your own speech (the point of the stop rule), and any of it on real data.
+
+
+## Speaker colours and naming from the transcript (2026-12-18, `lane/speaker-colours`)
+
+The colour assignment (`SpeakerColours`) and the decisions (`SpeakerNaming`) are unit-tested on invented data; everything below is drawing and clicking, which no headless test reaches. Use a test home (DEBUG build, `DISTAVO_TEST_HOME`) on a COPY of a recording with two or three speakers; never the installed Distavo, never a live recording.
+
+1. **Colours in the transcript window.** Open a transcript with `SPEAKER_00` / `SPEAKER_01`. Each speaker line is in its own colour with a small dot in the left margin at the same height as the line; the name stays written out. Scroll a long transcript: the dots stay on their lines, none float between lines, nothing flickers while playing along.
+2. **Same person, same colour.** Name two speakers (Anna, Ben), open a second meeting with both: each has the same colour as in the first. Two names that fall on one colour (Anna and Pere) get different colours in one meeting.
+3. **Light and dark.** Switch the system to dark mode with the window open: header text and dots follow without reopening; black (index 7: about one name in eight hashes to it) shows light grey, yellow/sky blue headers are readable on white. Check with a colour-blind simulation (Accessibility > Display > Colour filters) that two speakers are still told apart by the dot, the colour and the name.
+4. **Right-click.** On an unnamed speaker line: "Name This Speaker…" and "This Is Me" above the usual copy items. On a named one: "Rename…". On a normal text line: only the usual menu. While Edit is on, or with unsaved edits, or while a re-summarise runs: no speaker items (or greyed), and dots are not drawn on shifted lines.
+5. **Name This Speaker.** The sheet takes a name; Apply renames the note, the saved transcript and the timestamps (same result as Notes > Rename Speakers; the `.prev-` note is kept), the transcript reloads and you are still at the turn you clicked. A name with `[`, `]` or a line break, an empty name, or `SPEAKER_07` is refused with a message. A name another speaker already has shows the merge warning and the button reads "Merge".
+6. **This Is Me.** Maps the speaker to Settings > Notes > Note owner straight away. With the owner field empty it says so and does nothing. If another speaker already carries the owner's name, it opens the sheet with the merge warning instead of merging silently.
+7. **Remember this voice.** Shown only with Settings > Transcription > voice profiles on (never in the App Store edition). Unticked = no voice stored (check Settings > Transcription voice count); ticked = "Voice remembered" notification after the rename. "This Is Me" never stores a voice.
+8. **Keyboard.** Toolbar "Speakers" menu lists each speaker with the same items, and is greyed under the same conditions as "Move to Speaker".
+9. **Live Assist.** The "me" and "them" words are two different fixed colours (blue, vermillion), "?" stays grey; the panel is still visible in screen sharing as before.
+10. **Dots elsewhere.** Voices window: a dot beside each remembered person, the colour of the NAME (`stableColourIndex`). Day board "People today" (Direct): the same. Two names that hash alike (Anna, Pere) show the same colour everywhere, also inside one transcript (the name label tells them apart). Day map speaker bands are drawn exactly as before (fixed palette, black stays black in dark mode); they and the transcript window can colour the same meeting differently, because the bands order unnamed speakers by talk time and the transcript by first appearance. A band click opens that transcript, so this is visible.
+11. **Not verified headless:** all of the drawing above, VoiceOver on the sheet and the menu, the dot position with a very large font size, and the right-click on a header over a non-contiguous layout of a 20 000-word transcript.
+## Obsidian day page (2026-12-18, `lane/vault-daily`, `docs/obsidian-daily-page.md`)
+Needs a real vault (a copy of yours, or a new empty one). Not run with a real recording; the core is tested on invented notes in temp folders.
+
+1. **Off means off.** With the toggle off (or no vault) finish a recording: the vault holds only the note's copy, no `Distavo <date>.md`, and the log has no "day page" line.
+2. **The switch.** Settings > Notes > Obsidian & frontmatter: "Keep a page for each day in the vault" is greyed with no vault, enabled once one is chosen. Save, finish a recording: `Distavo <today>.md` appears in the same folder as the copies, with one line per meeting of that day (time, link, title, highlight) and the open tasks as plain `- ` lines.
+3. **Obsidian reads it.** Open the page in Obsidian: the links open the right copies, no stray tags, embeds or headings from a title with `#`, `[[`, `|`, `%%`, `$$` or `<!-- ... -->` in it (rename a test note's title to something hostile, regenerate).
+4. **Yours stays.** Write above and below the block, finish another meeting: your text is byte-for-byte as it was, the new meeting is added. Type in the page while a note is being exported: nothing is lost.
+5. **No markers / damaged markers.** Make a page named `Distavo <today>.md` by hand: the block is appended. Delete only the end marker: nothing is written and a notification says the markers are damaged.
+6. **Tasks.** Tick a task in the vault copy in Obsidian, regenerate or rename a speaker of that note (the copy is then a numbered file if you edited it): the page lists what the copy it links to says.
+7. **App Store edition.** The same, in the sandboxed build: the page is written through the vault bookmark, also after a restart.
+8. **Other places.** iCloud/Obsidian Sync vaults: no conflict file appears for the page after two quick exports; a vault on an unmounted drive gives one notification, not two.
+9. **Not verified headless:** Obsidian's own rendering, sync clients, the App Store sandbox write, and any of this on real data.
+## Setup journey (2026-12-18, `docs/setup-journey.md`)
+Never on the real data: a test home on a COPY (DEBUG build, `DISTAVO_TEST_HOME`, `DISTAVO_TEST_OPEN=setup`), never the installed Distavo. A first-run check needs a fresh user or `defaults delete` of `distavo.didOnboard` and `setup.journeyShown` for the DEBUG bundle, outside a test home.
+
+1. **First run.** On a Mac (or user) that never ran Distavo: the checklist opens and the Settings window does NOT; the welcome notification still appears. Skip All: close, nothing in `watcher-config.json` changed (diff it against a copy made before), then the full tour opens. Quit and relaunch: the journey does not come back, the tour does not repeat. Esc and the red close button behave as Skip All and also lead to the tour. Quit Distavo from the menu bar while the journey is open: the next launch opens Settings and the full tour, not the journey again.
+2. **Nothing ticked, Continue.** The second screen says "Nothing was changed"; the config file is byte-identical.
+3. **Each piece.** Tick one at a time on a copy and Continue: only its key changes (people pages `notes.refresh_people_pages`, voices `transcribe.voice_profiles`, calendar `calendar.enabled`, meeting detection `meeting_detection.enabled`, Obsidian `notes.vault_dir`, day board `cockpit.day_board`); the second screen names the Settings place and that control exists there under that name.
+4. **Calendar permission.** Tick Calendar titles: macOS shows NO prompt until you press "Allow calendar access…". Pressing it shows the system prompt; allow = "Calendar access allowed" in the row. Deny = the row says it is off with an "Open System Settings…" button. Continue with it unanswered still switches the setting on and the second screen says titles work once access is allowed. Check System Settings > Privacy > Calendars before and after: Distavo is absent until the button.
+5. **Obsidian.** Tick it: "No folder chosen yet" and "Choose Folder…". Continue with none: the chooser opens once; cancel it: the second screen lists "Obsidian vault copy: Still off: no folder chosen" and `notes.vault_dir` is empty. Choose a folder inside your notes folder: red reason, nothing saved. Choose a real vault folder: saved, and the next note is copied there. In the App Store build the folder is still readable after a relaunch (bookmark).
+6. **Voices.** Present on the Direct and Setapp builds, absent on the App Store build. The cost line says biometric. On an Intel Mac (or the Rosetta-less check in a VM) the row is greyed with "Needs a Mac with Apple silicon."
+7. **Editions.** App Store: no Remembered voices, no Day Board. Setapp: voices, no Day Board. Direct: all six.
+8. **Re-run from Help > Set Up Distavo…** What is on is ticked. Untick one and Continue: that one is off in Settings (open Settings and look; with Settings already open and unsaved edits, Save afterwards keeps the journey's change). Tick another: on. Everything else unchanged. Open it while a recording runs: it opens, nothing stops; the Obsidian chooser (modal) pauses the recorder's one-second tick, as the Settings chooser does.
+9. **Tour.** What's New for 1.25.0 lists the five new steps (three in the App Store and Setapp builds); the setup step's Show Me opens the journey.
+10. **VoiceOver and keyboard.** Tab reaches every checkbox, Space ticks, Return = Continue / Done, Esc = Skip All. VoiceOver reads each title with its what and cost as the hint, and the greyed rows with their reason. Not verified headless: this, dark mode, a narrow display, and any of it on a real first launch.
+
+
+## Tour teaches, setup presets (2026-12-19, `lane/tour-teaches`)
+
+Done on a copy of the Debug app with another bundle id and a fresh test home (see `docs/app-tour.md` test hooks); invented data.
+- [x] Setup window at 600x732 and forced to 600x480 (`DISTAVO_TEST_SETUP_SIZE`): list scrolls, Skip All and Continue always visible, presets row on top, recommended one marked ("Recommended for this Mac: 48 GB of memory").
+- [x] Tour on "Speaker colours" (`DISTAVO_TEST_TOUR_STEP=speaker-colours`): points list, labelled Example with three colours, the right-click menu beside it, Show Me caption.
+- [x] Show Me on "Day Board" and "A page for each day in Obsidian": Settings opens on the pane, scrolled to the section, heading accent with "This is what the tour is showing".
+- [ ] Reduce Motion on: steady highlight instead of a pulse; VoiceOver speaks "Showing the Day board section".
+- [ ] A 13-inch screen: tour window fits, page scrolls. First run on a clean Mac: journey with the recommended preset ticked; pressing Continue with Obsidian ticked and no folder opens the chooser once.
+- [ ] Each preset on an Intel Mac / 8 GB Mac (cannot be ticked pieces stay greyed).
+
+## Show Me opens a transcript (2026-12-19, `lane/tour-transcript`, `docs/app-tour.md`)
+
+Checked headless-ish on an invented test home (two invented notes with timed transcripts; never real data): Direct Debug build,
+`DISTAVO_TEST_OPEN=whatsnew DISTAVO_TEST_TOUR_CURRENT=1.25.0 DISTAVO_TEST_TOUR_STEP=speaker-colours DISTAVO_TEST_TOUR_SHOWME=1`. By hand
+on a real Mac:
+
+- [ ] What's New 1.25.0 (or Help > What's New in This Version…), step "Speaker colours and right-click naming": the caption under Show Me reads "Opens the transcript of one of your newest notes."
+- [ ] Press Show Me: a Transcript window opens on the newest note that has a transcript (a meeting with two or more speakers among the newest ten is preferred); the tour moves beside it and covers nothing.
+- [ ] The line "Right-click a speaker's name to name them." sits in an accent capsule at the bottom of the transcript text; it pulses, and is steady with Reduce Motion on. It goes away after 8 seconds or at the first click in the transcript window; a click in the tour window does not remove it.
+- [ ] Open the same transcript from Notes > Open Transcript…: no line, the window is as before. Close and reopen with Show Me: the line is back. Nothing is written to the activity log.
+- [ ] A library with no note that has a transcript (or no notes): Show Me opens the Notes window instead, and the tour moves beside it.
+- [ ] A transcript with unsaved edits is open: Show Me brings it forward and shows no line (the edits are never replaced).
+- [ ] App Store and Setapp builds: the same step, caption and behaviour (the transcript window is in every edition).

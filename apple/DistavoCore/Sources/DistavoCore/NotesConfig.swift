@@ -49,6 +49,10 @@ public struct NotesConfig: Codable, Equatable, Sendable {
     /// recorder (`DroppedFileSheet`, #4012). Never holds the file back; an answer that arrives later is applied
     /// like a late answer to the recorder's question. Off for any config predating the key and for fresh installs.
     public var askParticipantsForDroppedFiles: Bool
+    /// Keep a page for each day in the vault (`VaultDailyPage`): after a note is copied there, the marked block of
+    /// `Distavo <YYYY-MM-DD>.md` is rebuilt from that day's copies. Counts only with a vault (`wantsVaultDailyPage`).
+    /// Off for any config predating the key, for a wrong type and for fresh installs.
+    public var vaultDailyPage: Bool
 
     enum CodingKeys: String, CodingKey {
         case frontmatter
@@ -61,13 +65,16 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         case conversationStats = "conversation_stats", questionsAsked = "questions_asked"
         case pointsToCover = "points_to_cover"
         case askParticipantsForDroppedFiles = "ask_participants_for_dropped_files"
+        case vaultDailyPage = "vault_daily_page"
     }
 
     public init(frontmatter: Bool = false, autoTitle: Bool = false, autoTags: Bool = false,
                 trackedTerms: [String] = [], vaultDir: String = "", vaultSubfolder: String = "",
                 linkDuplicateCalls: Bool = false, warningsOnTop: Bool = false, refreshPeoplePages: Bool = false,
                 conversationStats: Bool = false, questionsAsked: Bool = false,
-                askParticipantsForDroppedFiles: Bool = false, pointsToCover: Bool = false) {
+                askParticipantsForDroppedFiles: Bool = false, pointsToCover: Bool = false,
+                vaultDailyPage: Bool = false) {
+        self.vaultDailyPage = vaultDailyPage
         self.pointsToCover = pointsToCover
         self.askParticipantsForDroppedFiles = askParticipantsForDroppedFiles
         self.conversationStats = conversationStats
@@ -102,6 +109,7 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         questionsAsked = flag(.questionsAsked, d.questionsAsked)
         pointsToCover = flag(.pointsToCover, d.pointsToCover)
         askParticipantsForDroppedFiles = flag(.askParticipantsForDroppedFiles, d.askParticipantsForDroppedFiles)
+        vaultDailyPage = flag(.vaultDailyPage, d.vaultDailyPage)
     }
 
     /// The tracked terms, trimmed, de-duplicated, comma-split (same rules as the vocabulary).
@@ -117,4 +125,7 @@ public struct NotesConfig: Codable, Equatable, Sendable {
 
     /// A vault copy is wanted.
     public var hasVault: Bool { !vaultDir.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The per-day vault page is wanted: the key is on AND a vault is set.
+    public var wantsVaultDailyPage: Bool { vaultDailyPage && hasVault }
 }

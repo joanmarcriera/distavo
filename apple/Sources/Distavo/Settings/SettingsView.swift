@@ -31,6 +31,7 @@ struct SettingsView: View {
     /// chrome, not behaviour, and must never reach watcher-config.json).
     @AppStorage("settings.selectedPane") private var storedPane = SettingsPane.general.rawValue
     @State private var query = ""
+    @ObservedObject private var tourFocus = SettingsTourFocus.shared
 
     init(controller: WatcherController) {
         _model = StateObject(wrappedValue: SettingsModel(controller: controller))
@@ -88,9 +89,13 @@ struct SettingsView: View {
     private var detailForm: some View {
         Group {
             if let current {
-                Form { detail(for: current) }
-                    .formStyle(.grouped)
-                    .navigationTitle(current.title)
+                ScrollViewReader { proxy in
+                    Form { detail(for: current) }
+                        .formStyle(.grouped)
+                        .navigationTitle(current.title)
+                        .onChange(of: tourFocus.token) { _, _ in scrollToTourAnchor(proxy) }
+                        .onAppear { scrollToTourAnchor(proxy) }
+                }
             } else {
                 Text("No matching settings")
                     .foregroundStyle(.secondary)
@@ -98,6 +103,21 @@ struct SettingsView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
+        // No pane drawn (the filter matches nothing): a pending Show Me has nowhere to land, so it is dropped now
+        // instead of scrolling and highlighting the old section when a pane is drawn again.
+        .onChange(of: current) { _, pane in if pane == nil { tourFocus.clear() } }
+        .onChange(of: tourFocus.token) { _, _ in if current == nil { tourFocus.clear() } }
+    }
+
+    /// "Show Me" from the tour: once the pane is on screen, scroll to the section it names (docs/app-tour.md).
+    private func scrollToTourAnchor(_ proxy: ScrollViewProxy) {
+        guard let anchor = tourFocus.pending else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 450_000_000)   // the pane switch has drawn its rows
+            guard tourFocus.pending == anchor else { return }
+            withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+            tourFocus.scrolled(to: anchor)
+        }
     }
 
     /// One case per pane. Panes are plain Views taking the shared model.

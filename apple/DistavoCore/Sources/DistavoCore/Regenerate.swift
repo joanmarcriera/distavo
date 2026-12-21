@@ -221,7 +221,8 @@ extension Pipeline {
         // meta sidecar (absent for notes processed before #2947).
         let noteLanguage = resolveNoteLanguage(
             config: cfg, workDir: workDir, base: base,
-            dominantCode: TranscriptMeta.load(workDir: workDir, base: base)?.dominantLanguage)
+            dominantCode: TranscriptMeta.effectiveLanguage(
+                TranscriptMeta.load(workDir: workDir, base: base)?.dominantLanguage, spokenLanguages: cfg.transcribe.spokenLanguages))
         // Speakers renamed after transcription (#2944): the transcript carries the
         // new names, so the owner's label and the participants hint follow them.
         let renamed = SpeakerNames.regenerateContext(
@@ -299,13 +300,17 @@ extension Pipeline {
                 summariseInput = long.input
                 context.summaryNotes.append(Pipeline.partedSummaryNote(parts: long.parts))
             }
+            var summaryVerdict = SummaryCompleteness.Verdict.complete   // 2026-12-18: of the last attempt
             func attempt() async throws -> (text: String, failures: [String]) {
+                context.outputProbe.reset()
                 let raw = try await deps.summarise(summariseInput, target, cfg.summarise.options, context)
+                let hitLimit = context.outputProbe.hitLimit
                 var cleaned = SummaryCleaner.stripLeakedWorkingSteps(raw) { print("[Distavo] \($0)") }
                 if cfg.notes.asksModelForMetadata {
                     noteMeta = NoteMeta.extract(from: cleaned)
                     cleaned = noteMeta?.body ?? cleaned
                 }
+                summaryVerdict = SummaryCompleteness.verdict(cleaned, context: context, hitLimit: hitLimit)
                 if let pad = context.scratchpad { cleaned = pad.ensureHighlights(in: cleaned) }   // #2949
                 // Same post-summary checks as processOne (1.19).
                 var checked = SummaryChecks.apply(summary: cleaned, transcript: transcript, context: context,
@@ -320,6 +325,7 @@ extension Pipeline {
                    let note = NoteLanguageCheck.footerNote(requested: requested, text: cleaned) {
                     checked.notes.append(note)
                 }
+                checked.notes.append(contentsOf: SummaryCompleteness.notes(summaryVerdict, stage: SummaryCompleteness.stage(of: context)))
                 footer = NoteFooterLines.footer(provenance: provenance, summaryNotes: checked.notes)
                 // Key moments (#2950): re-appended after the model, outside validation.
                 let withMoments = RecordingBookmarks.appending(keyMoments, to: cleaned)
@@ -327,6 +333,38 @@ extension Pipeline {
                 return (withMoments + footer, checked.failures + SummaryValidator.validate(cleaned + footer))
             }
             var (noteText, failures) = try await attempt()
+            // 2026-12-18: a ledger that ate the whole answer gets one retry with a capped ledger, as in `processOne`.
+            if SummaryCompleteness.worthALedgerRetry(summaryVerdict, failures: failures, alreadyCapped: context.ledgerRowCap != nil) {
+                let keep = (noteText, failures, noteBody, footer, noteMeta, summaryVerdict)
+                context.ledgerRowCap = SummaryCompleteness.retryLedgerRows
+                var retried: (text: String, failures: [String])?
+                do { retried = try await attempt() }
+                catch is CancellationError { throw CancellationError() }
+                catch { retried = nil }
+                if let r = retried, SummaryCompleteness.retryIsBetter(failures: r.failures, verdict: summaryVerdict,
+                                                                      than: keep.1, verdict: keep.5) {
+                    (noteText, failures) = (r.text, r.failures)
+                } else {
+                    (noteText, failures, noteBody, footer, noteMeta, summaryVerdict) = keep
+                    context.ledgerRowCap = nil
+                }
+            }
+            // Still incomplete: one last attempt without a facts ledger, as in `processOne`.
+            if SummaryCompleteness.worthALedgerlessRetry(summaryVerdict, failures: failures, context: context) {
+                let keep = (noteText, failures, noteBody, footer, noteMeta, summaryVerdict)
+                context.ledgerless = true
+                var retried: (text: String, failures: [String])?
+                do { retried = try await attempt() }
+                catch is CancellationError { throw CancellationError() }
+                catch { retried = nil }
+                if let r = retried, SummaryCompleteness.retryIsBetter(failures: r.failures, verdict: summaryVerdict,
+                                                                      than: keep.1, verdict: keep.5) {
+                    (noteText, failures) = (r.text, r.failures)
+                } else {
+                    (noteText, failures, noteBody, footer, noteMeta, summaryVerdict) = keep
+                    context.ledgerless = false
+                }
+            }
             if isRetryableTruncation(failures) { (noteText, failures) = try await attempt() }
             // One retry when the note came back in another language than requested (#3585).
             if failures.isEmpty, let requested = context.noteLanguage,
@@ -358,10 +396,12 @@ extension Pipeline {
                 body: noteBody, footer: footer, meta: noteMeta, config: cfg, context: context,
                 sourceName: sourcePath?.lastPathComponent,
                 timed: TranscriptSegments.load(workDir: workDir, base: base), cleanTranscript: transcript,
-                dominantCode: TranscriptMeta.load(workDir: workDir, base: base)?.dominantLanguage,
+                dominantCode: TranscriptMeta.effectiveLanguage(
+                    TranscriptMeta.load(workDir: workDir, base: base)?.dominantLanguage, spokenLanguages: cfg.transcribe.spokenLanguages),
                 existingNote: previousText, calendar: calendarMatch,
                 warnings: NoteWarnings.Signals(wordsRemoved: GuardReport.load(workDir: workDir, base: base),
-                                               unsureLanguage: NoteWarnings.carriedUnsureLanguage(in: previousText)))
+                                               unsureLanguage: NoteWarnings.carriedUnsureLanguage(in: previousText),
+                                               incompleteSummary: summaryVerdict.incomplete))
 
             // 5. Keep the old version, then write the new one.
             try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)

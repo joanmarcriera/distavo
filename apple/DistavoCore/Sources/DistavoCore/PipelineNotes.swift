@@ -34,12 +34,14 @@ extension Pipeline {
         // #2946: the event title replaces the first `# ` heading of the BODY (frontmatter is
         // added below, so it can never be mistaken for the heading); the section order is untouched.
         let body = calendar.map { CalendarTitle.retitle(note: body, title: $0.title) } ?? body
-        if notes == NotesConfig() { return body + footer }
+        // An incomplete summary is the one warning shown with every notes setting (`NoteWarnings.Signals.incompleteSummary`).
+        let incompleteOnly = warnings.incompleteSummary ? [SummaryCompleteness.warning] : []
+        if notes == NotesConfig() { return incompleteOnly.isEmpty ? body + footer : NoteWarnings.insert(incompleteOnly, into: body + footer) }
         let assembled = assemble(body: body, footer: footer, meta: meta, config: config, context: context,
                                  sourceName: sourceName, timed: timed, cleanTranscript: cleanTranscript,
                                  dominantCode: dominantCode, existingNote: existingNote, calendar: calendar)
         // D082: the warnings under the title (after any frontmatter); the footer lines stay.
-        guard notes.warningsOnTop else { return assembled }
+        guard notes.warningsOnTop else { return incompleteOnly.isEmpty ? assembled : NoteWarnings.insert(incompleteOnly, into: assembled) }
         var signals = warnings
         signals.truncated = signals.truncated || context.recordingMayBeTruncated
         // Name drift is a warning only where the footer reports it too (`summarise.name_check`).

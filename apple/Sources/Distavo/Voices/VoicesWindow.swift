@@ -223,6 +223,7 @@ struct VoicesView: View {
         let ticked = model.wrong[person.id] ?? []
         VStack(alignment: .leading, spacing: 4) {
             HStack {
+                SpeakerColour.dot(forName: person.name)
                 Text(person.name).bold()
                 Text("in \(n) meeting\(n == 1 ? "" : "s") · \(person.samples) voice sample\(person.samples == 1 ? "" : "s")"
                      + (person.guessed > 0 ? " · \(person.guessed) named by voice, not confirmed" : ""))

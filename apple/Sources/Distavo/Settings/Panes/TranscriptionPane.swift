@@ -9,7 +9,7 @@ struct TranscriptionPane: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Section("Engine") {
+        TourSection("Engine", anchor: "engine") {
             if model.embeddedSupported {
                 Picker("Engine", selection: $model.draft.transcribe.backend) {
                     Text("Built-in (this Mac)").tag("embedded")
@@ -33,7 +33,7 @@ struct TranscriptionPane: View {
             }
         }
 
-        Section("Spoken language and speakers") {
+        TourSection("Spoken language and speakers", anchor: "spoken-and-speakers") {
             languagePicker
             SettingCaption("The language people speak in your recordings (this is not the language of the finished note). To write notes in English, the meeting's own language, or a fixed language, see Notes › Write notes in.")
             if let detected = model.controller.lastDetectedLanguages {

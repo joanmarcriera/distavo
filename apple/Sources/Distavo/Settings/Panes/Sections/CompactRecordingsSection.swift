@@ -42,7 +42,7 @@ struct CompactRecordingsSection: View {
 
     var body: some View {
         if MeetingCaptureController.isSupported {
-            Section("Compact recordings") {
+            TourSection("Compact recordings", anchor: "compact-recordings") {
                 HStack {
                     if controller.isCompacting {
                         Button("Stop") { controller.cancelCompaction() }

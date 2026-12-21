@@ -39,6 +39,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A Show Me still waiting for its pane, or its highlight, must not outlive the window.
+        SettingsTourFocus.shared.clear()
         // Back to a pure menu-bar app once settings are dismissed.
         AppActivation.windowClosed(notification.object as? NSWindow)
     }

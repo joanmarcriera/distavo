@@ -82,14 +82,12 @@ public enum VoiceCatalog {
         a.precomposedStringWithCanonicalMapping.caseInsensitiveCompare(b.precomposedStringWithCanonicalMapping) == .orderedSame
     }
 
-    /// The clip of `speaker` in a timed transcript: their longest turn, at most `VoiceReview.sampleSeconds`.
+    /// The clip of `speaker` in a timed transcript: the best of `VoiceReview.stretches`.
     static func clip(of speaker: String, in timed: TranscriptSegments, meeting: Meeting, guessed: Bool) -> Clip? {
         let turns = timed.segments.filter { $0.speaker == speaker && $0.end > $0.start }
-        guard let longest = turns.max(by: { ($0.end - $0.start) < ($1.end - $1.start) }) else { return nil }
-        let text = longest.text.split(separator: " ").joined(separator: " ")
+        guard let best = VoiceReview.stretches(of: turns, limit: 1).first else { return nil }
         return Clip(base: meeting.base, speaker: speaker, title: meeting.title, date: meeting.date,
-                    start: longest.start, end: min(longest.end, longest.start + VoiceReview.sampleSeconds),
-                    quote: text.count > 160 ? String(text.prefix(157)) + "…" : text,
+                    start: best.start, end: best.end, quote: best.quote,
                     talkSeconds: turns.reduce(0) { $0 + ($1.end - $1.start) }, guessed: guessed)
     }
 

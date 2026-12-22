@@ -228,7 +228,53 @@ public enum TwoMeetingsSplit {
 
     // MARK: The files
 
-    public enum SplitError: Error, Equatable { case nameTaken, clockMismatch, framesMissing, tailNotPublished }
+    public enum SplitError: Error, Equatable {
+        case nameTaken, clockMismatch, framesMissing
+        /// The second half could not be named, so the take was put back whole: nothing was cut.
+        case takeRestored
+        /// The second half is under a recorder name of its own, not the planned one.
+        case tailRenamed(URL)
+        /// No name could be given: the audio is on disk under hidden `.split-*` names, never deleted.
+        case tailNotPublished
+    }
+
+    /// The file operations after the two halves are written, replaceable so a failure can be tested.
+    public struct FileSteps: Sendable {
+        /// Gives the hidden second half its visible name.
+        public var publish: @Sendable (_ temp: URL, _ name: URL) throws -> Void = {
+            try FileManager.default.moveItem(at: $0, to: $1)
+        }
+        /// A second name for the whole take (a hard link, no copy), held until the second half is published.
+        public var keepWhole: @Sendable (_ part: URL, _ link: URL) throws -> Void = {
+            try FileManager.default.linkItem(at: $0, to: $1)
+        }
+        /// Puts the whole take back under its name.
+        public var restore: @Sendable (_ link: URL, _ part: URL) throws -> Void = {
+            _ = try FileManager.default.replaceItemAt($1, withItemAt: $0)
+        }
+        /// Puts the first half under the take's name (one atomic step).
+        public var replace: @Sendable (_ part: URL, _ head: URL) throws -> Void = {
+            _ = try FileManager.default.replaceItemAt($0, withItemAt: $1)
+        }
+        public init() {}
+    }
+
+    /// What the owner is told when a cut failed with audio at risk; nil for a failure that changed nothing.
+    public static func atRiskNotice(for error: Error?) -> (title: String, body: String)? {
+        let title = "Recording could not be split"
+        switch error as? SplitError {
+        case .takeRestored:
+            return (title, "The second part could not be saved, so the recording was put back whole. Nothing is lost.")
+        case .tailRenamed(let url):
+            return (title, "The second part was saved under another name, \(url.deletingPathExtension().lastPathComponent), "
+                    + "in the recordings folder. Nothing is lost.")
+        case .tailNotPublished:
+            return (title, "Part of the recording is still under a hidden file name (.split-…) in the recordings "
+                    + "folder. Keep those files: nothing was deleted.")
+        default:
+            return nil
+        }
+    }
 
     /// Cuts a take that is still a `.part` in two at `cut.second.lowerBound`: `secondPart` receives everything
     /// from there to the end of the file and `part` is then replaced by everything before it, so no frame of
@@ -240,7 +286,10 @@ public enum TwoMeetingsSplit {
     /// `secondPart`. So a crash or a quit during the long copies leaves the whole take as `part`, never the
     /// whole take beside a tail (which recovery would save twice); the window between the replace and the
     /// rename is one rename wide, and even then the tail is on disk under its hidden name.
-    public static func splitPart(part: URL, cut: RecordingSplit.Cut, secondPart: URL) throws {
+    /// A tail that cannot be named is retried; then the take is put back whole, or the tail gets the next free
+    /// recorder name. Every such case throws (`SplitError`), so the cut is never counted as made.
+    public static func splitPart(part: URL, cut: RecordingSplit.Cut, secondPart: URL,
+                                 steps: FileSteps = FileSteps()) throws {
         let fm = FileManager.default
         guard !fm.fileExists(atPath: secondPart.path) else { throw SplitError.nameTaken }
         let (total, rate): (Int64, Double) = try {
@@ -253,18 +302,54 @@ public enum TwoMeetingsSplit {
         let folder = part.deletingLastPathComponent()
         let firstTemp = folder.appendingPathComponent(".split-first-\(UUID().uuidString).part")   // not a recording extension
         let secondTemp = folder.appendingPathComponent(".split-second-\(UUID().uuidString).part")
+        let link = folder.appendingPathComponent(".split-whole-\(UUID().uuidString).part")
+        var whole: URL?
         do {
             let second = try RecordingSplit.cut(source: part, range: at...max(seconds, at), destination: secondTemp)
             let first = try RecordingSplit.cut(source: part, range: 0...at, destination: firstTemp)
             guard first + second == total else { throw SplitError.framesMissing }
-            _ = try fm.replaceItemAt(part, withItemAt: firstTemp)
+            if (try? steps.keepWhole(part, link)) != nil { whole = link }
+            try steps.replace(part, firstTemp)
         } catch {
+            // A replace that failed after moving the take away: the link is the whole take, put it back first.
+            if let whole, !fm.fileExists(atPath: part.path) { try? fm.moveItem(at: whole, to: part) }
+            guard fm.fileExists(atPath: part.path) else { throw SplitError.tailNotPublished }   // delete nothing
             try? fm.removeItem(at: secondTemp)
             try? fm.removeItem(at: firstTemp)
+            try? fm.removeItem(at: link)
             throw error
         }
-        do { try fm.moveItem(at: secondTemp, to: secondPart) }
-        catch { throw SplitError.tailNotPublished }   // the tail stays at its hidden name: never deleted
+        func published(_ name: URL) -> Bool {
+            guard !fm.fileExists(atPath: name.path), (try? steps.publish(secondTemp, name)) != nil else { return false }
+            if let whole { try? fm.removeItem(at: whole) }
+            return true
+        }
+        if published(secondPart) || published(secondPart) { return }
+        if let whole, (try? steps.restore(whole, part)) != nil
+            || (!fm.fileExists(atPath: part.path) && (try? fm.moveItem(at: whole, to: part)) != nil) {
+            try? fm.removeItem(at: secondTemp)
+            throw SplitError.takeRestored
+        }
+        // Never a name whose finished recording exists: finalising the part would write over it.
+        for name in otherNames(for: secondPart)
+        where !fm.fileExists(atPath: name.deletingPathExtension().path) && published(name) {
+            throw SplitError.tailRenamed(name)
+        }
+        throw SplitError.tailNotPublished   // hidden names only: nothing is deleted
+    }
+
+    /// Other names start-up recovery and the pipeline know: the next seconds after a recorder name
+    /// ("Meeting yyyy-MM-dd HH.mm.ss.wav.part"), else the same name numbered.
+    private static func otherNames(for part: URL) -> [URL] {
+        let folder = part.deletingLastPathComponent()
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "'Meeting 'yyyy-MM-dd HH.mm.ss'.wav.part'"
+        if let start = format.date(from: part.lastPathComponent) {
+            return (1...10).map { folder.appendingPathComponent(format.string(from: start.addingTimeInterval(Double($0)))) }
+        }
+        let stem = part.lastPathComponent.replacingOccurrences(of: ".wav.part", with: "")
+        return (2...10).map { folder.appendingPathComponent("\(stem) (\($0)).wav.part") }
     }
 
     /// Typed notes re-timed for the two halves, by the same rule as `RecordingSplit.splitMarks`.
@@ -287,7 +372,8 @@ public enum TwoMeetingsSplit {
 
     /// Moves what was typed and marked during the recording to the half its time falls in: `.scratchpad.json`
     /// lines and `.bookmarks.json` marks at or after the cut go to `secondBase`, re-timed to its start. The
-    /// people typed in Quick Notes stay with the first half (they are not timed; the second half is asked).
+    /// people typed in Quick Notes go to the half in which they were last edited (`peopleAt`; without a time they
+    /// stay with the first half).
     /// A half with nothing gets no file. Returns how many lines and marks went to the second half.
     @discardableResult
     public static func routeSidecars(workDir: URL, firstBase: String, secondBase: String, cut: RecordingSplit.Cut,
@@ -297,13 +383,17 @@ public enum TwoMeetingsSplit {
         if let data = try? Data(contentsOf: ScratchpadNotes.url(workDir: workDir, base: firstBase)),
            let notes = try? JSONDecoder().decode(ScratchpadNotes.self, from: data) {
             let (a, b) = splitLines(notes.lines, cut: cut)
-            if !b.isEmpty {
-                var second = ScratchpadNotes(lines: b)
+            // The people go with the time they were typed, by the same rule as a line.
+            let late = notes.peopleAt.map { splitLines([.init(offsetSeconds: $0, text: "")], cut: cut).second } ?? []
+            if !b.isEmpty || !late.isEmpty {
+                var second = ScratchpadNotes(lines: b, people: late.isEmpty ? nil : notes.people)
+                second.peopleAt = late.first?.offsetSeconds
                 second.version = notes.version
                 try second.save(workDir: workDir, base: secondBase)
                 var first = notes
                 first.lines = a
-                if a.isEmpty && notes.people == nil { ScratchpadNotes.delete(workDir: workDir, base: firstBase) }
+                if !late.isEmpty { first.people = nil; first.peopleAt = nil }
+                if a.isEmpty && first.people == nil { ScratchpadNotes.delete(workDir: workDir, base: firstBase) }
                 else { try first.save(workDir: workDir, base: firstBase) }
                 moved.lines = b.count
             }

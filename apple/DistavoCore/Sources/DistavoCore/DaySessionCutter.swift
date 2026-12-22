@@ -221,3 +221,40 @@ public struct DaySessionCutter: Sendable {
         return ("Day recording finished", what)
     }
 }
+
+extension SplitPlan {
+    /// A day take is not cut into parts with nothing in them: a call in a quiet room marks its start and its end,
+    /// and both ends would be recordings of silence (the first taking the calendar name and the typed people).
+    /// A part holds something when it has as much sound as a day session needs (`DaySessionCutter.takeIsSession`,
+    /// judged by the same rule over the whole take). A silent first part loses the cut after it, any other the cut
+    /// before it; the cuts given up are counted in `droppedSilent`. Without levels the plan is left as it is.
+    public func withoutSilentParts(samples: [TwoMeetingsSplit.Sample]) -> SplitPlan {
+        guard !cuts.isEmpty, !samples.isEmpty else { return self }
+        var policy = DaySessionCutter.Policy()
+        policy.sessionSilence = .infinity   // count the sound, never end the take
+        policy.silentTakeRoll = .infinity
+        var cutter = DaySessionCutter(policy: policy, now: 0)
+        // Seconds of sound heard up to each moment.
+        var heard: [(at: Double, sound: Double)] = []
+        var clock = 0.0
+        for s in samples {
+            clock += s.seconds
+            _ = cutter.ingest(mic: s.measured ? s.mic : .nan, system: s.system, at: clock)
+            heard.append((clock, cutter.soundSeconds))
+        }
+        func sound(upTo t: Double) -> Double { heard.last { $0.at <= t }?.sound ?? 0 }
+        var kept = cuts
+        var given = 0
+        while !kept.isEmpty {
+            let edges = [0] + kept + [max(duration, clock)]
+            guard let silent = (0..<edges.count - 1).first(where: {
+                sound(upTo: edges[$0 + 1]) - sound(upTo: edges[$0]) < policy.minSound
+            }) else { break }
+            kept.remove(at: max(0, silent - 1))
+            given += 1
+        }
+        var plan = SplitPlan(cuts: kept, duration: duration, dropped: dropped)
+        plan.droppedSilent = droppedSilent + given
+        return plan
+    }
+}

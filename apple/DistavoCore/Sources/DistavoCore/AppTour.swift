@@ -265,7 +265,7 @@ public enum TourCatalog {
             symbol: "calendar.badge.clock", since: "1.24.0", inFullTour: false, action: .settings(.recording, anchor: "scheduled-recording"), needsRecorder: true),
         TourStep(
             id: "live-assist", title: "Live assist",
-            body: "While the built-in recorder runs, a Live Assist panel shows the call as text. It can show your own cue cards, give a Catch me up summary of the last minutes, and answer questions about the call so far, using your own Ollama. English meetings only, on an Apple silicon Mac with the Fast model already downloaded. Switch it on in Settings > Recording > Live assist.",
+            body: "While the built-in recorder runs, a Live Assist panel shows the call as text. It can show your own cue cards, give a Catch me up summary of the last minutes, and answer questions about the call so far, using your own Ollama. English meetings only, on an Apple silicon Mac with the Fast model already downloaded. Switch it on by choosing Live Assist\u{2026} from the menu while recording, or in Settings > Recording > Live assist.",
             symbol: "text.bubble", since: "1.24.0", inFullTour: false, action: .settings(.recording, anchor: "live-assist"), needsRecorder: true),
         TourStep(
             id: "live-coach", title: "Keeping the thread in a call",
@@ -383,6 +383,37 @@ public enum TourCatalog {
                 "Pick Lightweight, Meetings, Project tracking or Everything to pre-tick them; you can change every tick.",
                 "Nothing is switched on until you press Continue, and Skip All changes nothing.",
                 "Calendar access is asked for only when you press its own button.",
+            ]),
+        TourStep(
+            id: "live-day-mode", title: "Live assist all day",
+            body: "Live assist can also run while the day is recorded. One panel and one text last the whole day; the model runs only while the panel is open or a call app is using the microphone. A call starting or ending begins a new meeting with its own recording and note, and you can mark one too. Off until you choose Live Assist\u{2026} from the menu, or switch it on in Settings > Recording > Live assist. Download edition only.",
+            symbol: "clock.badge.checkmark", since: "1.26.0", editions: [.direct], inFullTour: false,
+            action: .settings(.recording, anchor: "live-assist"), needsRecorder: true,
+            points: [
+                "Open Live Assist\u{2026} from the menu while the day is being recorded.",
+                "A dividing line in the text marks each new meeting; catch me up and ask start from the last one.",
+                "Mark a key moment or a new meeting with the buttons in the panel.",
+                "Live text covers what is said after it starts, and is never saved.",
+            ]),
+        TourStep(
+            id: "features-overview", title: "Every optional feature in one list",
+            body: "Settings > Features lists every optional feature in one place: whether it is on, one sentence on what it does, and a button that takes you to its real control. Nothing changes until you press Save. The list shows only what your edition has.",
+            symbol: "list.bullet.rectangle", since: "1.26.0", inFullTour: false, action: .settings(.features),
+            points: [
+                "Settings > Features shows what is on and what is off.",
+                "Show only what is on, or only what differs from a new install.",
+                "Each row has a button that opens the section where the option lives.",
+                "A change here is saved with Save, like any other setting.",
+            ]),
+        TourStep(
+            id: "settings-file", title: "Back up and move your settings",
+            body: "At the bottom of Settings > General you can export your settings to a file, import one, go back to an earlier version or restore the defaults. Distavo keeps the last 20 versions of your settings by itself. An import shows what would change before anything is written, and anything that would send recordings elsewhere, stop or delete recordings, or store voices needs its own tick.",
+            symbol: "arrow.up.arrow.down.square", since: "1.26.0", inFullTour: false, action: .settings(.general),
+            points: [
+                "Export Settings\u{2026} writes a file you can keep or take to another Mac.",
+                "Import Settings\u{2026} shows every change first; this Mac keeps its own folders unless you tick them.",
+                "Restore an Earlier Version\u{2026} lists the versions Distavo kept for you.",
+                "None of this runs while a recording is in progress.",
             ]),
     ]
 

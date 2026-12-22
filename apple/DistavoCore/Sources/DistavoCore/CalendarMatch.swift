@@ -117,6 +117,29 @@ public enum CalendarMatcher {
             attendees: CalendarAttendees.clean(chosen.attendees, owner: ownerName, cap: maxAttendees),
             recordingStart: start)
     }
+
+    /// The event of each part of a recording that was cut: `best` applied to the part's own stretch (`ranges`,
+    /// seconds from `start`). An event is offered only to the part it overlaps most, so a part is never named after
+    /// a meeting that was mostly somewhere else.
+    public static func bestPerPart(recordingStart start: Date, ranges: [ClosedRange<Double>],
+                                   candidates: [CalendarCandidate],
+                                   calendarIDs: [String] = [],
+                                   ownerName: String = "",
+                                   maxAttendees: Int = CalendarAttendees.defaultCap) -> [CalendarMatch?] {
+        func overlap(_ c: CalendarCandidate, _ r: ClosedRange<Double>) -> TimeInterval {
+            max(0, min(start.addingTimeInterval(r.upperBound), c.end)
+                .timeIntervalSince(max(start.addingTimeInterval(r.lowerBound), c.start)))
+        }
+        return ranges.map { range in
+            let own = candidates.filter { c in
+                let here = overlap(c, range)
+                return here > 0 && ranges.allSatisfy { overlap(c, $0) <= here }
+            }
+            return best(recordingStart: start.addingTimeInterval(range.lowerBound),
+                        recordingEnd: start.addingTimeInterval(range.upperBound), candidates: own,
+                        calendarIDs: calendarIDs, ownerName: ownerName, maxAttendees: maxAttendees)
+        }
+    }
 }
 
 // MARK: - Titles

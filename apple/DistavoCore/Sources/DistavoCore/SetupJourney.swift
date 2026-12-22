@@ -172,6 +172,11 @@ public enum SetupJourney {
         }
     }
 
+    /// The one sentence a piece says about itself, so the Features overview (`FeatureCatalog`) quotes it instead of retyping it.
+    public static func what(_ id: SetupPieceID) -> String {
+        entries.first { $0.id == id }!.what
+    }
+
     // MARK: State of a config
 
     /// Whether the piece's setting is on in this config.

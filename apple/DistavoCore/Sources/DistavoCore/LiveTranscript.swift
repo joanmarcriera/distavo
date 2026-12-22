@@ -222,7 +222,7 @@ public struct LiveTranscriptLog: Equatable, Sendable {
 
     /// "[mm:ss] them: text", one line per transcript line, for the lines in [from, to).
     public func text(from: Double, to: Double) -> String {
-        lines(from: from, to: to).map(Self.render).joined(separator: "\n")
+        lines(from: from, to: to).map { Self.render($0) }.joined(separator: "\n")
     }
 
     /// The rendering of the last `lastSeconds` before `now` (`now` non-finite = the end of the log).
@@ -253,7 +253,9 @@ public struct LiveTranscriptLog: Equatable, Sendable {
         return (end - lastSeconds, end)
     }
 
-    public static func render(_ line: LiveTranscriptLine) -> String {
-        "[\(LiveTime.label(line.start))] \(line.side.rawValue): \(line.text)"
+    /// `named: false` leaves the side out (one room: speakers are not told apart).
+    public static func render(_ line: LiveTranscriptLine, named: Bool = true) -> String {
+        let who = named ? "\(line.side.rawValue): " : ""
+        return "[\(LiveTime.label(line.start))] \(who)\(line.text)"
     }
 }

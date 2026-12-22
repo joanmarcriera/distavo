@@ -7,20 +7,28 @@ import DistavoCore
 /// existing two-meetings path (`finishAsTwo` / `finishHalves` in `MeetingCaptureController.swift`).
 ///
 /// With the option off none of this runs: no marks, no hotkey, no menu item, no log line.
+///
+/// Day mode: a day take accepts marks with `live_assist.day_mode` (whatever `recording.new_meeting_marker` says);
+/// `DayCallMarks` adds marks of its own there, and the cut is `cutDayTake`, beside the next take.
 extension MeetingCaptureController {
 
-    /// The menu offers "Mark New Meeting" now: a recording is running, the option is on, and it is not day mode
-    /// (a day take is cut by `DaySessionCutter`; there is no meeting to mark).
+    /// The menu (and the Live Assist panel) offers "Mark New Meeting" now: a recording is running and takes marks.
     var newMeetingMarkerAvailable: Bool {
-        isRecording && !isDayMode && configProvider().recording.newMeetingMarker
+        isRecording && takesNewMeetingMarks(configProvider())
+    }
+
+    /// A day take with `live_assist.day_mode`, or any other recording with `recording.new_meeting_marker`.
+    private func takesNewMeetingMarks(_ config: Config) -> Bool {
+        isDayMode ? config.liveAssist.dayModeOn : config.recording.newMeetingMarker
     }
 
     /// A recording started: reset the marks and, with the option on, register the hotkey (if asked for).
     func beginNewMeetingMarks() {
         newMeetingMarks.end()
         syncNewMeetingMarkCount()
-        let options = configProvider().recording
-        guard options.newMeetingMarker, !isDayMode else { return }
+        let config = configProvider()
+        guard takesNewMeetingMarks(config) else { return }
+        let options = config.recording
         let choice = hotkeyChoice(options)
         let failure = newMeetingMarks.begin(
             startUptime: capStartUptime, hotkey: choice.spec,
@@ -47,14 +55,15 @@ extension MeetingCaptureController {
         log(problem); notify("New-meeting shortcut unavailable", problem)
     }
 
-    /// Settings changed. With the option on: start the marker for the running recording (or re-register its
-    /// hotkey). With it off (or in day mode) the owner can add no more marks and the hotkey is released, but the
+    /// Settings changed. With marks taken: start the marker for the running recording (or re-register its
+    /// hotkey). With the option off the owner can add no more marks and the hotkey is released, but the
     /// marks already set are KEPT and honoured at Stop: they were an explicit wish, a cut is lossless, and a
     /// Settings save must not silently undo them.
     func applyNewMeetingMarkerConfig() {
         guard isRecording else { return }
-        let options = configProvider().recording
-        if !options.newMeetingMarker || isDayMode {
+        let config = configProvider()
+        let options = config.recording
+        if !takesNewMeetingMarks(config) {
             guard newMeetingMarks.isRunning else { return }
             newMeetingMarks.updateHotkey(nil)
             log("New-meeting marker switched off during the recording: \(newMeetingMarks.count) mark(s) kept")
@@ -71,6 +80,7 @@ extension MeetingCaptureController {
               let elapsed = newMeetingMarks.mark(atUptime: ProcessInfo.processInfo.systemUptime) else { return }
         syncNewMeetingMarkCount()
         log("New-meeting mark \(newMeetingMarks.count) at \(TwoMeetingsSplit.clock(elapsed))")
+        liveAssist.meetingChanged(.mark)   // nothing outside a day's live session
         keyMoments.cue()   // silent: the menu-bar icon flips, nothing that a microphone could pick up
     }
 
@@ -79,6 +89,7 @@ extension MeetingCaptureController {
     func removeLastNewMeetingMark() {
         guard isRecording, newMeetingMarks.removeLast() != nil else { return }
         syncNewMeetingMarkCount()
+        liveAssist.markRemoved()
         log("New-meeting mark removed: \(newMeetingMarks.count) left")
     }
 
@@ -97,7 +108,9 @@ extension MeetingCaptureController {
             log("\(set) new-meeting mark\(set == 1 ? "" : "s") set, none used: \(quitting ? "Distavo is quitting" : "the disk could not be written"), saved as one")
             return nil
         }
-        let plan = newMeetingMarks.marks.plan(duration: twoMeetings.elapsed, samples: twoMeetings.samples)
+        var plan = newMeetingMarks.marks.plan(duration: twoMeetings.elapsed, samples: twoMeetings.samples)
+        // A day take is quiet around its calls: no part with nothing in it (`SplitPlan.withoutSilentParts`).
+        if isDayMode { plan = plan.withoutSilentParts(samples: twoMeetings.samples) }
         log(plan.logLine(marksSet: set))
         return plan.cuts.isEmpty ? nil : plan
     }

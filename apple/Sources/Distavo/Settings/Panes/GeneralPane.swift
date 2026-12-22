@@ -35,6 +35,8 @@ struct GeneralPane: View {
                     model.controller.setOpenAtLogin(enabled)
                 }
         }
+
+        SettingsFileSection(model: model)   // export, import, restore an earlier version, restore defaults
     }
 
     private func folderRow(_ label: String, _ path: String) -> some View {

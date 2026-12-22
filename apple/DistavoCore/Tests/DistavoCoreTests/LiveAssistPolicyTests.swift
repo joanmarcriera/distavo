@@ -26,6 +26,31 @@ final class LiveAssistPolicyTests: XCTestCase {
         XCTAssertEqual(decide(config(language: "ca"), day: true, model: false), .off)
     }
 
+    // live_assist.day_mode: a day take is like any other recording, with the same language and model checks.
+    private func dayOn(enabled: Bool = true, language: String = "auto") -> Config {
+        var c = config(enabled: enabled, language: language)
+        c.liveAssist.dayMode = true
+        return c
+    }
+
+    func testDayTakeStartsWithTheDayKeyAndKeepsEveryOtherCheck() {
+        XCTAssertEqual(decide(dayOn(), day: true), .start(canPause: true))
+        XCTAssertEqual(decide(dayOn(language: "ca"), day: true), .blocked(LiveAssistPolicy.englishOnly))
+        XCTAssertEqual(decide(dayOn(), day: true, model: false), .blocked(LiveAssistPolicy.modelMissing))
+        XCTAssertEqual(decide(dayOn(), day: true, hardware: false), .blocked(LiveAssistPolicy.needsAppleSilicon))
+    }
+
+    func testTheDayKeyCountsOnlyWithTheMasterSwitch() {
+        XCTAssertEqual(decide(dayOn(enabled: false), day: true), .off)
+        XCTAssertEqual(decide(dayOn(enabled: false), day: false), .off)
+    }
+
+    func testTheDayKeyChangesNothingOutsideADay() {
+        for language in ["auto", "en", "ca"] {
+            XCTAssertEqual(decide(dayOn(language: language)), decide(config(language: language)), language)
+        }
+    }
+
     func testStartsWithLanguageOnAutoAndOffersPause() {
         XCTAssertEqual(decide(config(language: "auto")), .start(canPause: true))
         XCTAssertEqual(decide(config(language: "")), .start(canPause: true))

@@ -64,7 +64,14 @@ struct SettingsView: View {
         }
         .frame(minWidth: 700, idealWidth: 960, minHeight: 460, idealHeight: 720)
         .sheet(isPresented: $model.showingPermissions) { PermissionsView(config: model.draft) }
-        .onAppear { model.windowAppeared() }
+        .onAppear {
+            model.windowAppeared()
+            // Testing on a copy of the data: `DISTAVO_TEST_SETTINGS_PANE=features` opens that pane (test home only).
+            if Config.homeDir.standardizedFileURL.path != FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path,
+               let id = ProcessInfo.processInfo.environment["DISTAVO_TEST_SETTINGS_PANE"], SettingsPane(rawValue: id) != nil {
+                storedPane = id
+            }
+        }
         .onDisappear { model.saveIfNeededOnClose() }
     }
 
@@ -109,6 +116,14 @@ struct SettingsView: View {
         .onChange(of: tourFocus.token) { _, _ in if current == nil { tourFocus.clear() } }
     }
 
+    /// "Show in Settings" from the Features overview: the same landing as the tour's Show Me. The sidebar filter is cleared
+    /// first, because a filter that hides the target pane would drop the jump.
+    private func jump(to pane: SettingsPane, anchor: String?) {
+        query = ""
+        storedPane = pane.rawValue
+        if let anchor { tourFocus.focus(anchor, caption: "Shown from Features") }
+    }
+
     /// "Show Me" from the tour: once the pane is on screen, scroll to the section it names (docs/app-tour.md).
     private func scrollToTourAnchor(_ proxy: ScrollViewProxy) {
         guard let anchor = tourFocus.pending else { return }
@@ -124,6 +139,7 @@ struct SettingsView: View {
     @ViewBuilder private func detail(for pane: SettingsPane) -> some View {
         switch pane {
         case .general: GeneralPane(model: model)
+        case .features: FeaturesPane(model: model, jump: jump(to:anchor:))
         case .recording: RecordingPane(model: model)
         case .transcription: TranscriptionPane(model: model)
         case .notes: NotesPane(model: model)

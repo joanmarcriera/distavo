@@ -19,29 +19,33 @@ public typealias LiveModel = @Sendable (_ prompt: String, _ maxOutputTokens: Int
 
 enum LivePromptSupport {
     /// "  [mm:ss] side: text" with the text on one line and `<`/`>` neutralised.
-    static func quotedLine(_ line: LiveTranscriptLine) -> String {
+    static func quotedLine(_ line: LiveTranscriptLine, room: Bool = false) -> String {
         var flat = line
         flat.text = AskPrompt.neutralise(line.text, singleLine: true)
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        return "  " + LiveTranscriptLog.render(flat)
+        return "  " + LiveTranscriptLog.render(flat, named: !room)
     }
 
-    static func cost(of line: LiveTranscriptLine) -> Int {
-        EmbeddedSummaryTokens.estimate(quotedLine(line) + "\n")
+    static func cost(of line: LiveTranscriptLine, room: Bool = false) -> Int {
+        EmbeddedSummaryTokens.estimate(quotedLine(line, room: room) + "\n")
     }
+
+    /// The one rule line that replaces the "me" / "them" explanation in a room.
+    static let oneRoomRule = "- The speakers are not told apart: no line says who spoke, so never say or guess who said something."
 
     /// The newest lines that fit in `budgetTokens`, oldest first, and how many older ones were left out. A newest
     /// line that alone is too big is cut to fit when there is room for at least a few words.
-    static func fit(_ lines: [LiveTranscriptLine], budgetTokens: Int) -> (kept: [LiveTranscriptLine], dropped: Int) {
+    static func fit(_ lines: [LiveTranscriptLine], budgetTokens: Int, room: Bool = false) -> (kept: [LiveTranscriptLine], dropped: Int) {
         var remaining = budgetTokens
         var kept: [LiveTranscriptLine] = []
         for line in lines.reversed() {
-            let c = cost(of: line)
+            let c = cost(of: line, room: room)
             if c <= remaining {
                 kept.append(line); remaining -= c
             } else if kept.isEmpty, remaining > 20 {
                 var cut = line
-                let header = EmbeddedSummaryTokens.estimate(quotedLine(LiveTranscriptLine(start: line.start, end: line.end, text: "", side: line.side)))
+                let empty = LiveTranscriptLine(start: line.start, end: line.end, text: "", side: line.side)
+                let header = EmbeddedSummaryTokens.estimate(quotedLine(empty, room: room))
                 let chars = max(1, (remaining - header - 1) * Int(EmbeddedSummaryTokens.charsPerToken))
                 cut.text = String(line.text.prefix(chars))
                 kept.append(cut)

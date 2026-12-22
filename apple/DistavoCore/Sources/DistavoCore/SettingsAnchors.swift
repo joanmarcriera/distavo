@@ -41,13 +41,22 @@ public enum SettingsAnchors {
         SettingsAnchor("day-map", .recording, "Day map", needsRecorder: true),
         SettingsAnchor("live-assist", .recording, "Live assist", needsRecorder: true),
         SettingsAnchor("day-board", .recording, "Day board", editions: [.direct]),
+        SettingsAnchor("meeting-detection", .recording, "Meeting detection", needsRecorder: true),
+        SettingsAnchor("key-moments", .recording, "Key moments", needsRecorder: true),
+        SettingsAnchor("start-stop-shortcut", .recording, "Start / stop shortcut", needsRecorder: true),
         // Notes
         SettingsAnchor("templates", .notes, "Templates"),
         SettingsAnchor("obsidian", .notes, "Obsidian & frontmatter"),
         SettingsAnchor("conversation", .notes, "Conversation"),
+        SettingsAnchor("calendar", .notes, "Calendar"),
+        SettingsAnchor("action-items", .notes, "Action items"),
+        SettingsAnchor("note-checks", .notes, "Checks on the note"),
+        SettingsAnchor("names-and-owners", .notes, "Names and owners"),
+        SettingsAnchor("sales-calls", .notes, "Sales calls"),
         // Transcription
         SettingsAnchor("engine", .transcription, "Engine"),
         SettingsAnchor("spoken-and-speakers", .transcription, "Spoken language and speakers"),
+        SettingsAnchor("vocabulary", .transcription, "Vocabulary"),
     ]
 
     public static func anchor(_ id: String, in pane: SettingsPane) -> SettingsAnchor? {

@@ -8,7 +8,7 @@ struct SalesExportSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Section("Sales calls") {
+        TourSection("Sales calls", anchor: "sales-calls") {
             HStack {
                 Text("Hand-off folder")
                 Spacer()

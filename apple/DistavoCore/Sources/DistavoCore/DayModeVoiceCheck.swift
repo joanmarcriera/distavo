@@ -56,6 +56,12 @@ public enum DayModeVoiceCheck {
         case channelLabels
     }
 
+    /// The owner typed Quick Notes or marked a key moment in this recording.
+    public static func ownerTouched(workDir: URL, base: String) -> Bool {
+        (ScratchpadNotes.load(workDir: workDir, base: base)?.hasContent ?? false)
+            || !(RecordingBookmarks.load(workDir: workDir, base: base)?.marks.isEmpty ?? true)
+    }
+
     /// Why this session must not be deleted whatever the voices say; nil = the verdict decides.
     public static func protection(ownerNotes: Bool, transcribedInParts: Bool, channelLabelled: Bool) -> Reason? {
         if ownerNotes { return .ownerNotes }

@@ -64,9 +64,11 @@ final class MeetingRecorder {
     func setLiveSink(_ ring: LiveAudioRing?) { queue.sync { liveSink = ring } }
 
     private(set) var isRecording = false
+    /// DEBUG test home: `TestTape` stands in for the microphone and the tap.
+    private var testPlayer: DispatchSourceTimer?
     /// Recording AND audio is reaching the file. False after a failed `switchInput` whose
     /// restore of the previous input also failed: the take is still open but nothing is recorded.
-    var isCapturing: Bool { isRecording && ioProcID != nil }
+    var isCapturing: Bool { isRecording && (ioProcID != nil || testPlayer != nil) }
     private(set) var fileURL: URL?
     /// When the device was started, i.e. when audio began going into the file: the
     /// zero of the recording offsets that key-moment markers use (#2950).
@@ -85,8 +87,35 @@ final class MeetingRecorder {
         return "Meeting \(formatter.string(from: date)).wav"
     }
 
+    /// The same file, levels and live sink as a real take, fed from the tape: no device is touched.
+    private func start(tape: TestTape, into folder: URL) throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: tape.sampleRate, channels: 2) else {
+            throw CaptureError.setup("could not create output format @ \(tape.sampleRate) Hz")
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(Self.fileName())
+        let part = url.appendingPathExtension("part")
+        let target = try AVAudioFile(forWriting: part, settings: storageFormat.fileSettings(sampleRate: tape.sampleRate),
+                                     commonFormat: .pcmFormatFloat32, interleaved: false)
+        file = target
+        partURL = part
+        fileURL = url
+        micPeak = 0
+        tapPeak = 0
+        queue.sync { micSumSq = 0; tapSumSq = 0; levelFrames = 0; writeMonitor = RecordingWriteMonitor() }
+        outputFormat = format
+        startedAt = Date()
+        isRecording = true
+        testPlayer = tape.play(on: queue) { [weak self] buffer in
+            guard let self, let file = self.file else { return }
+            self.writeMixed(buffers: UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList),
+                            skipChannels: 0, micChannels: 1, format: format, to: file)
+        }
+    }
+
     func start(into folder: URL) throws {
         guard !isRecording else { return }
+        if let tape = TestTape.shared { try start(tape: tape, into: folder); return }
 
         // 1. Global tap of everything except our own process. Creating the tap
         // is what triggers the System Audio Recording permission prompt.
@@ -407,6 +436,8 @@ final class MeetingRecorder {
             AudioHardwareDestroyProcessTap(tapID)
             tapID = .unknown
         }
+        testPlayer?.cancel()
+        testPlayer = nil
         queue.sync { [weak self] in
             self?.file = nil
             self?.outputBuffer = nil

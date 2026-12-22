@@ -151,4 +151,27 @@ final class LiveAssistConfigTests: XCTestCase {
         XCTAssertEqual(twice.liveAssist.cueCardsFolder, "~/Cards")
         XCTAssertFalse(twice.liveAssist.openQuestion)
     }
+
+    // MARK: live_assist.day_mode
+
+    func testDayModeIsOffOnDecodeForAWrongTypeAndForFreshInstalls() throws {
+        for json in [#"{}"#, #"{"live_assist": {}}"#, #"{"live_assist": {"enabled": true}}"#,
+                     #"{"live_assist": {"enabled": true, "day_mode": "yes"}}"#] {
+            let c = try JSONDecoder().decode(Config.self, from: Data(json.utf8))
+            XCTAssertFalse(c.liveAssist.dayMode, json)
+            XCTAssertFalse(c.liveAssist.dayModeOn, json)
+        }
+        XCTAssertFalse(Config.recommendedForThisMac().liveAssist.dayMode)
+    }
+
+    func testDayModeRoundTripsAndCountsOnlyWithTheMasterSwitch() throws {
+        var c = Config()
+        c.liveAssist.dayMode = true
+        XCTAssertFalse(c.liveAssist.dayModeOn)
+        c.liveAssist.enabled = true
+        XCTAssertTrue(c.liveAssist.dayModeOn)
+        let data = try JSONEncoder().encode(c)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("\"day_mode\""))
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: data).liveAssist, c.liveAssist)
+    }
 }

@@ -115,9 +115,44 @@ loop and the pipeline hook (`PipelineDeps.dayModeAllowed`, nil elsewhere). The p
 compiled into every edition and does nothing there. `ops/pre-tag-check.sh`-style gate: the App Store binary
 must not contain the string "Record the Day".
 
+## 6. Marks in a day take (`live_assist.day_mode`)
+
+The option is switched on in Settings or by **Live Assist…** in the menu during the day (marks count from that
+moment; `docs/live-assist.md`, "Switching it on during a recording"). With the option on, a day take takes new-meeting marks, the owner's and the automatic ones (call app starting or
+ending; one numbers-only log line each). The take is cut at its end, on any end except Quit and a stop for a write
+failure, which save it whole:
+
+- `NewMeetingMarks.plan` decides as for any recording (every part at least 30 s), then
+  `SplitPlan.withoutSilentParts` gives up any cut that would leave a part with under 5 s of sound: a call in a
+  quiet room marks both its ends, and neither silence should be a recording. The log line says how many cuts
+  were given up for each reason.
+- The cut runs on a background task beside the take that now records, one take at a time. The finished take is a
+  closed `.part`, the new names lie before the next take's, and start-up recovery runs only at launch. A quit
+  during the copy leaves the whole take as one `.part`.
+- Each part is a day session of its own (`DaySessionParts`: its own `.day.json`, written before the cut, with the
+  part's start). No speakers question and no notification.
+- What kept the whole take keeps every part: with Quick Notes, a key moment or a take over 90 minutes, no
+  part is deleted by the voice rule (each is still judged, and its note says why it was kept).
+- Each part is matched with the calendar on its own stretch; an event goes only to the part it overlaps most, and
+  a part with none keeps its name.
+- A cut that fails with audio at risk (the second half cannot be named) is the one thing day mode notifies: the
+  take is put back whole, or the half is saved under the next free recorder name.
+- No room to cut: saved as one, one log line, no notice.
+- Typed people go to the part in which the field was last edited (`routeSidecars`, any split).
+
+## Testing
+
+A DEBUG build on a test home records from a file (`TestTape`): `DISTAVO_TEST_CAPTURE_AUDIO=<stereo wav>`,
+`DISTAVO_TEST_CALL=<from>-<to>` (seconds of the file), `DISTAVO_TEST_MODELS_DIR=<folder>` (the Fast model goes in
+`<folder>/parakeet/parakeet-tdt-0.6b-v3`), `DISTAVO_TEST_OPEN=day`, `DISTAVO_TEST_STOP_AFTER=<seconds>`.
+No microphone, tap or call app is touched. Put `watch_enabled: false` and the global shortcuts off in the test
+config, so the copy neither processes files nor takes a shortcut from the installed app.
+Switching live assist on during such a run: `DISTAVO_TEST_LIVE_STEPS` (`docs/live-assist.md`, "Testing on a copy").
+
 ## Not in this step
 
-Pause for a private stretch, the red dot with the day's elapsed time, cutting when a call starts or ends, calendar-based
+Pause for a private stretch, the red dot with the day's elapsed time, cutting when a call starts or ends without
+Live Assist, calendar-based
 cuts, the end-of-day review window, solo-note template per session (the opt-in `non_meeting_guard` already
 does this per recording), one loaded transcription model for the whole day (task 4019: the engine still loads a
 model per file, about 50 MB growth per session; quit and reopen after a long day).

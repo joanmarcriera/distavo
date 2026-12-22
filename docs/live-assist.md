@@ -18,7 +18,7 @@ Settings > Recording > Live assist. Each Swift file's header comment is its spec
 | Key | Default | What it does |
 |---|---|---|
 | `live_assist.enabled` | off | Master switch. While the built-in recorder runs, a floating Live Assist panel opens with the call as text. The helpers below count only when this is on (`cueCardsOn`, `catchUpOn`, `askOn`), so one switch turns everything off without forgetting the choices. |
-| `live_assist.cue_cards` | off | Shows the owner's cards when the other side says a trigger. |
+| `live_assist.cue_cards` | off | Shows the owner's cards when the other side says a trigger (in one room: when anyone does). |
 | `live_assist.cue_cards_folder` | `cue-cards` | Folder of cards; resolved like every path (`~`, absolute, or under `~/Documents/Distavo`). Read once at each recording start. |
 | `live_assist.catch_up` | off | "Catch me up" button: three short lines about the last N minutes. |
 | `live_assist.catch_up_minutes` | 3 | N, 1-15. |
@@ -35,9 +35,10 @@ Settings > Recording > Live assist. Each Swift file's header comment is its spec
 
 ### When live text starts (`LiveAssistPolicy`)
 
-At each recording start, in this order:
+At each recording start (and when it is switched on during a recording, below), in this order:
 
-1. Master switch off, or a day-mode take: nothing happens, no panel (day mode keeps live assist off).
+1. Master switch off, or a day-mode take without `live_assist.day_mode`: nothing happens, no panel
+   (see "Live Assist in day mode").
 2. Not Apple silicon: the panel says so.
 3. **English only for now.** The meeting is not English when the transcription language is pinned to another
    language (or the recording's own language is known and is another). The panel then says "Live text is
@@ -45,10 +46,47 @@ At each recording start, in this order:
    `docs/live-transcript-spike.md`: the engine (Parakeet) has no Catalan, and Catalan through it is
    wrong-language text. With the language on auto the transcriber starts and the panel offers **Pause live text**
    (silence goes to the transcriber, so times stay right).
-4. The Fast (Parakeet) model is not on disk: the panel says so. Live assist never downloads it.
+4. The Fast (Parakeet) model is not on disk: the panel says so and offers to install it (below). Live assist
+   never downloads it by itself.
 
 A failure of live assist (the model does not load, repeated decode errors) never stops or disturbs the recording:
 one line in the activity log (no text of the call), and the reason in the panel.
+
+### Switching it on during a recording (`LiveAssistSwitch`)
+
+**Live Assist…** is in the menu while anything records, ordinary or day, whatever the settings say: nobody has
+to go to Settings. The click is the consent.
+
+- A switch that is off is switched on and saved (like the menu's pause: no settings backup, no rescan; an open
+  Settings window follows): `live_assist.enabled`, and in a day recording `live_assist.day_mode` too. The helpers
+  (cue cards, Catch me up, Ask and the rest) stay as they are in Settings.
+- Live text starts for the recording that runs, from that moment: nothing said before is transcribed, the panel
+  says "Live text starts now.", and in an ordinary recording the times still count from its start. In a day
+  recording the new-meeting marks, the owner's and the call app's, also count from that moment only. No recording
+  notice is put on the clipboard (it belongs to the start of a recording).
+- No Apple silicon, or a meeting language pinned to non-English: the panel says why and **nothing is switched
+  on**. A missing model is switched on, and the panel offers to install it.
+- A Settings save during a recording does the same: switched on, live assist begins for that recording (the panel
+  opens for an ordinary recording; in a day recording it stays closed, as always); switched off, the live session
+  ends and the recording goes on untouched. Marks already set are kept. A save that changes something else leaves
+  a running session alone. Changes to the helpers or the language apply from the next recording or day take.
+
+### Installing the live speech model
+
+"**Install the Live Speech Model**" (about 460 MB) is in two places: Settings, Recording, Live assist (while the
+switch is on, whatever the transcription engine or pinned model is) and the panel's notice when the model is the
+reason live text does not run. Not on an Intel Mac, where the notice says why instead. Pressing it is the
+consent, also during a recording; nothing else starts it. It is one install for both places
+(`LiveModelInstaller`, states in `LiveModelInstall`): waiting while a transcription holds the models,
+downloading n %, preparing, then "Installed", or the reason it failed (no room, no network). **Cancel** stops it.
+The recorder is not involved: the download runs off the main thread like any other model download.
+
+The download goes to `models/parakeet-installing/` and is moved into place only when it is whole, so a cancelled
+or failed one never looks installed (and is thrown away: the next press starts again).
+
+When it lands while a recording runs, live text starts for that recording without a restart, with times counted
+from the start of the recording. In a day recording the session is released and loads the model when it is wanted
+(panel open or a call on).
 
 ### How the audio gets there
 
@@ -61,14 +99,14 @@ pushes it into `LiveTranscriber`. Updates replace lines of their own side only (
 `LiveTranscriptLog.revise(side:from:with:)`).
 
 Every stop path ends the session: Stop, Stop and delete, Quit, the silence / length / call-end stops, a lost
-capture, and the day-mode take ends all pass `MeetingCaptureController.stop(reason:)` or `discard()`, which call
-`LiveAssistController.end`. Delete, Quit and day mode cancel the transcriber; the others let it finish its tail.
+capture pass `MeetingCaptureController.stop(reason:)` or `discard()`, which call `LiveAssistController.end`.
+Every one of them cancels the transcriber. A day-mode take end detaches instead (below).
 The "Was this two meetings?" split happens after that stop.
 
 ### The panel
 
 Floating, resizable, non-activating, like Quick Notes, opened automatically when live assist starts and from the
-menu (**Live Assist…**, while recording with the switch on); closed at stop. It is **visible to screen sharing**
+menu (**Live Assist…**, in the menu while anything records); closed at stop. It is **visible to screen sharing**
 (no `sharingType = .none`): a product decision. It shows the rolling text (newest 300 lines, tentative text
 dimmed, it follows the newest line unless scrolled up), the cue cards with the trigger that fired and a dismiss
 button, "Catch me up", the Ask field, and any reason why something is off. All text from the transcriber, the
@@ -108,6 +146,50 @@ tentative line the transcriber revises is judged again and comes back if it stop
 once about different things, and short replies ("yes exactly"), are never touched. Not covered: an echo that the
 transcriber renders very differently from the source, and headphone users (nothing to hide, nothing is).
 
+### One room (`LiveRoomMode.swift`)
+
+Live assist knows who spoke by channel only: the microphone is "me", the Mac's own sound is "them". When the call
+runs on another device (a phone or a second laptop on speaker) or people are in the room, every voice arrives on
+the microphone. So until the system side has carried speech, nothing is named. It is not an option and has no key.
+
+**The rule.** A live session starts in room mode. It has sides once a FINAL "them" line of 3 words or more arrives
+(a notification sound, music without words, two words or tentative text do not count). It is a room again when the
+newest such line ended 5 minutes ago or more.
+
+**In a room**
+
+- Lines carry no "me" / "them" and no colour.
+- The talk balance and its monologue warning (when `talk_balance` is on) are replaced by one quiet line, "One
+  microphone: Distavo can't tell who is talking."
+- The open question and cue cards listen to every final line. The question reads "[mm:ss] Asked: ..." and is
+  cleared by a newer question, after 120 s, or by one later line of 8 words or more that is not a question (the
+  "I answered" rule cannot be used).
+- Points to cover match every line (they already did).
+- The echo filter has nothing to do: without system text no line can be an echo.
+- Catch me up and Ask send the transcript without "me:" / "them:", and one rule tells the model that speakers are
+  not told apart. With sides the prompts are what they were before; microphone lines from an earlier room stretch
+  go to the model as "unknown".
+
+**A change during a recording** is one dividing line in the panel, "Call audio heard: showing who is talking." or
+"No call audio for 5 minutes: not showing who is talking.", and one log line without any text. Lines already
+shown are never renamed: a line keeps the mode of the stretch it starts in. With sides again, the talk balance
+counts no microphone talk from the room stretches.
+
+**Limits**
+
+- Every recording with a normal call starts in a room, until the other side's first final line (about 10 s after
+  they speak). If you speak first, those lines stay unnamed and a divider follows them; until then your own lines
+  can raise a cue card or pin a question.
+- In a normal call, 5 minutes without 3 words from the other side (a long presentation) goes back to a room: the
+  monologue warning stops, and a `monologue_seconds` over 300 can never fire.
+- After going back to a room, Catch me up and Ask drop the names for the WHOLE call, the part that had sides
+  included.
+- Speech from anything else the Mac plays (a video, an announcement) counts as the call and names the lines for
+  5 minutes.
+- A mixed meeting (people in the room AND a call on this Mac) has sides: everybody in the room reads "me".
+- Nobody is told apart inside a room: no voice matching.
+- The finished note is not affected.
+
 ### Cue cards
 
 One Markdown file per card in the folder, with `title:` and `triggers:` frontmatter (comma list, `[a, b]` or a
@@ -121,7 +203,7 @@ Matching is deterministic: case- and diacritic-insensitive, on word boundaries (
 regular plural on the LAST word of a trigger: a trailing "s" or "es", in either direction, when the shorter word has
 4 or more letters, so "price" fires on "prices" and "prices" on "price", "preu" on "preus", "precio" on "precios",
 "price list" on "price lists" (not on "prices list"), but "new" does not fire on "news" and nothing else is
-stemmed (no verb forms: list "cuesta" and "cuestan" yourself). Triggers of fewer than 3 letters are ignored, multi-word triggers can span two consecutive increments, only the other side's text triggers,
+stemmed (no verb forms: list "cuesta" and "cuestan" yourself). Triggers of fewer than 3 letters are ignored, multi-word triggers can span two consecutive increments, only the other side's text triggers (every line in one room),
 a shown card is not shown again for the cooldown, at most `max_cards_shown` at a time, newest first. The panel
 feeds the matcher only lines that became final, so revised words never fire a card. `CueCardLog` + `footerLine()`
 give "Cue cards shown: ..." for the note footer later (not wired).
@@ -252,9 +334,18 @@ transcriber at real-time pace with live assist treated as enabled (a stereo file
 unknown side). No microphone permission is needed. The code that reads the variable and the file is compiled only
 under DEBUG (`LiveTestAudio`); a Release build never takes this path.
 
+Switching it on during a recording: with `DISTAVO_TEST_OPEN=record` or `day` and the recorder on a file (`TestTape`,
+`docs/day-mode.md`, "Testing"), `DISTAVO_TEST_LIVE_STEPS="20:menu,45:off,60:on"` runs, at those seconds, the menu's
+action, or a Settings save with the master switch off or on. It does not open the menu itself.
+
 ### Manual checks on a signed build
 
 What headless tests cannot prove (TCC, the real recorder path, the panel):
+
+0. One room, with a real microphone: join a call on a PHONE on speaker (nothing playing on the Mac), talk for two
+   minutes: no "me" or "them" on any line, the talk-balance place says "One microphone...", a question gets pinned
+   as "Asked:". Then join a call on the Mac: the divider appears after the other side's first sentence and the new
+   lines are named. Play only a notification sound or music without words on a phone-only call: still no names.
 
 1. Switch live assist on with the Fast model downloaded; start a recording in an English call. The panel opens,
    text appears within a few seconds, "me" and "them" lines land on the right side, tentative text is dimmed and
@@ -268,10 +359,11 @@ What headless tests cannot prove (TCC, the real recorder path, the panel):
    with the reason.
 6. Pin the language to Catalan: the panel says English only and no model loads. Language auto: "Pause live
    text" is offered and pauses.
-7. Move the Parakeet model folder away: the panel says the model is missing; nothing downloads.
+7. Move the Parakeet model folder away: the panel says the model is missing and shows "Install the Live Speech
+   Model"; nothing downloads until it is pressed.
 8. Each stop path ends live assist and closes the panel, and the recording and its note are as without live
    assist: Stop, Stop and delete, Quit while recording, silence auto-stop, the length limit, the call-end stop,
-   "Was this two meetings?" split. Day mode: no panel, no notice.
+   "Was this two meetings?" split. Day mode without `live_assist.day_mode`: no panel, no notice.
 9. Recording notice on: starting a recording copies the text and shows "Recording notice copied"; paste it.
 10. Activity log after a recording: one "Live assist ended" line with counts, no text of the call.
 11. Open question on: the other side asks a long question, about 10 s later it is pinned with its time; answer it in a
@@ -286,6 +378,32 @@ What headless tests cannot prove (TCC, the real recorder path, the panel):
     on, the finished note has `## Points to cover` ("Matched ... (12:40; words) (Name)"), Action Items does not list
     those lines, and Rename Speakers changes the name in them.
 14. A long recording (an hour or more): memory of Distavo stays flat; the recording file is unaffected.
+
+## Live Assist in day mode (`live_assist.day_mode`, Direct edition)
+
+Off by default, and it counts only with `live_assist.enabled`. Settings, Recording, Live assist, "Also during a
+day recording", or **Live Assist…** in the menu during a day recording. With it off, and nobody clicking, a day
+recording has no panel, no mark and no log line.
+
+**One session for the whole day.** The recorder starts a new take after every session, so the transcriber, the
+audio ring and the resampler come and go with each take (`Attachment`) while the panel, the text, the cue cards
+and the points stay (`Session`). The session ends when the day ends.
+
+**The model runs only while it is wanted** (`DayLiveActivity`): while the panel is open or a listed call app
+holds the microphone, and for 60 s after both stop. A call starts the text without the panel being open. Times
+on screen are clock times. A divider ("HH:mm · New meeting", `LiveDayTimeline`) marks a new take or a mark, and
+Catch me up and Ask read only what follows the last one.
+
+**Meeting boundaries.** The owner marks them (menu, panel button, or the new-meeting shortcut when
+`recording.new_meeting_hotkey_enabled` is on; `recording.new_meeting_marker` need not be on for a day take).
+`DayCallMarks` adds one when a call app starts holding the microphone after 30 s without one, and one when it
+lets go for 60 s (back-dated to the release). See `docs/day-mode.md`, "Marks in a day take".
+
+**The panel's buttons** (Direct edition, day recording or not): Key Moment, New Meeting (only where a mark is
+accepted), People… (Quick Notes, cursor in the people field; Quick Notes stays hidden from screen sharing, the
+panel never is). Quick Notes still closes at each take end.
+
+Live text stays in memory only, as for any recording.
 
 ## Note options
 

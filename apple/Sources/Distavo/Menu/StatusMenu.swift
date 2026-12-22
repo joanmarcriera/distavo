@@ -123,8 +123,8 @@ struct StatusMenu: View {
                 // Vikunja #2068: a take started by mistake — stop, delete, never transcribe.
                 Button("✕ Stop and delete recording") { capture.discard() }
                 Button("Quick Notes…") { capture.showQuickNotes() }   // #2949
-                if capture.liveAssistEnabled, dayLabel.isEmpty {   // never in day mode: no session to show
-                    Button("Live Assist…") { capture.showLiveAssist() }   // docs/live-assist.md
+                if LiveAssistSwitch.offered(recording: capture.isRecording) {   // docs/live-assist.md
+                    Button("Live Assist…") { capture.showLiveAssist() }   // the click switches it on if needed
                 }
                 Button("Mark Key Moment") { capture.markKeyMoment() }   // #2950
                 if capture.newMeetingMarkerAvailable {   // #6668: off by default; never in day mode

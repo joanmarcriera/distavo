@@ -764,13 +764,27 @@ public struct Config: Codable, Equatable {
     }
 
     public static func save(_ cfg: Config, to url: URL, fileManager: FileManager = .default) throws {
-        try fileManager.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try writeProtected(try encodedData(cfg), to: url, fileManager: fileManager)
+    }
+
+    /// The ONE way the settings file is written (`Config.save`, `ConfigBackups.save`, `ConfigBackups.restore`):
+    /// the folder is made, the bytes replace the file atomically (a force-quit mid-write must not leave a
+    /// half-written config that fails to decode on next launch, losing every setting) and the file is then
+    /// readable by this user only. The file names servers, folders, the owner and vocabulary, and an atomic
+    /// write makes a NEW file with the default mode each time, so the mode is set after every write.
+    /// Best effort: a volume without modes changes nothing.
+    public static func writeProtected(_ data: Data, to url: URL, fileManager: FileManager = .default) throws {
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// The bytes `save` writes (pretty-printed, sorted keys): one encoder for the file, the backups
+    /// (`ConfigBackups`) and the export (`ConfigTransfer`), so they can be compared byte for byte.
+    public static func encodedData(_ cfg: Config) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        // Atomic: a force-quit mid-write must not leave a half-written config
-        // that fails to decode on next launch (losing all the user's settings).
-        try encoder.encode(cfg).write(to: url, options: .atomic)
+        return try encoder.encode(cfg)
     }
 
     // MARK: Environment overrides (for the gated live test harness)

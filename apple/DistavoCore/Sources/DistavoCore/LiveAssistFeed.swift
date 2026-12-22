@@ -11,6 +11,8 @@
 //  - `apply` returns the lines that became final in this update, each reported once per side (start later than
 //    the last reported one). Only those feed the cue-card matcher: tentative text is revised, and matching it
 //    would fire cards (and their cooldowns) on words that later disappear.
+//  - "One room" (`room`, LiveRoomMode.swift): every update is told to it, and `refreshRoom` moves its clock while
+//    nothing arrives.
 //  - Echo: with the call on the speakers the microphone hears the other side too. `rawLog` keeps everything the
 //    transcriber produced; `log` (what the panel's `tail`, the cue-card matcher, Catch me up and Ask read) is the
 //    same without the "me" lines `LiveEchoFilter` calls an echo. The decision is made again after every update,
@@ -23,6 +25,8 @@ public struct LiveAssistFeed: Sendable {
     public private(set) var rawLog = LiveTranscriptLog()
     /// `rawLog` without the echo lines: the text of the call as live assist reads it.
     public private(set) var log = LiveTranscriptLog()
+    /// Whether "me" and "them" can be told apart (LiveRoomMode.swift).
+    public private(set) var room = LiveRoomMode()
     private var tentativeFrom: [LiveSide: Double] = [:]
     private var lastReportedStart: [LiveSide: Double] = [:]
 
@@ -37,10 +41,11 @@ public struct LiveAssistFeed: Sendable {
     }
 
     @discardableResult
-    public mutating func apply(_ update: LiveTextUpdate) -> [LiveTranscriptLine] {
+    public mutating func apply(_ update: LiveTextUpdate, now: Double? = nil) -> [LiveTranscriptLine] {
         guard update.replaceFrom.isFinite else { return [] }
         let side = Self.side(update.side)
         let from = max(0, update.replaceFrom)
+        let shown = (start: log.lines.last?.start, end: log.lastEnd)   // what was on screen before this update
         let mine = update.lines.map { LiveTranscriptLine(start: $0.start, end: $0.end, text: $0.text, side: side) }
         rawLog.revise(side: side, from: from, with: mine)
         let echoes = LiveEchoFilter.echoIndices(in: rawLog.lines)
@@ -54,7 +59,35 @@ public struct LiveAssistFeed: Sendable {
             if side == .me, echoes.contains(where: { rawLog.lines[$0].start == l.start && rawLog.lines[$0].text == l.text }) { continue }
             reported.append(l)
         }
+        room.observe(reported, now: Self.clock(now, log), shownStart: shown.start, shownEnd: shown.end,
+                     lines: log.lines)
         return reported
+    }
+
+    /// Time passes without an update: true when the mode changed. A non-finite `now` changes nothing.
+    @discardableResult
+    public mutating func refreshRoom(now: Double) -> Bool {
+        guard now.isFinite else { return false }
+        return room.observe([], now: Self.clock(now, log), shownStart: log.lines.last?.start, shownEnd: log.lastEnd,
+                            lines: log.lines)
+    }
+
+    private static func clock(_ now: Double?, _ log: LiveTranscriptLog) -> Double {
+        let end = log.lastEnd ?? 0
+        guard let now, now.isFinite else { return end }
+        return max(now, end)
+    }
+
+    /// What Catch me up and Ask are handed (their `room` flag is `room.isRoom`). In a room the prompt drops every
+    /// name. With sides, the microphone lines of an earlier room stretch are "unknown": they were never "me".
+    public func promptLog(_ log: LiveTranscriptLog) -> LiveTranscriptLog {
+        guard !room.isRoom, log.lines.contains(where: { $0.side == .me && room.isRoom(at: $0.start) }) else { return log }
+        var out = LiveTranscriptLog()
+        for var line in log.lines {
+            if line.side == .me, room.isRoom(at: line.start) { line.side = .unknown }
+            out.append(line)
+        }
+        return out
     }
 
     private static func withoutEchoes(_ raw: LiveTranscriptLog, _ echoes: Set<Int>) -> LiveTranscriptLog {
@@ -62,6 +95,11 @@ public struct LiveAssistFeed: Sendable {
         var out = LiveTranscriptLog()
         for (i, l) in raw.lines.enumerated() where !echoes.contains(i) { out.append(l) }
         return out
+    }
+
+    /// The transcriber was released (a take change, or no call and no panel): nothing is being revised any more.
+    public mutating func detach() {
+        tentativeFrom = [:]
     }
 
     /// The line is still being revised by the transcriber (shown dimmed).

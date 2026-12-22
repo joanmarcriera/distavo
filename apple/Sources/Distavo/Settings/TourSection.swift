@@ -15,8 +15,12 @@ final class SettingsTourFocus: ObservableObject {
     @Published private(set) var highlighted: String?
     /// Changes on every request, so asking for the same section twice scrolls twice.
     @Published private(set) var token = 0
+    /// The badge on the highlighted heading: what asked for the jump (the tour, or the Features overview).
+    @Published private(set) var caption = TourSection<EmptyView>.tourCaption
 
-    func focus(_ anchor: String) { pending = anchor; token += 1 }
+    func focus(_ anchor: String, caption: String = TourSection<EmptyView>.tourCaption) {
+        pending = anchor; self.caption = caption; token += 1
+    }
 
     /// Forget a request nobody can act on (the Settings filter hides every pane, or the window closed): otherwise the
     /// old section would scroll and light up the next time the pane is drawn.
@@ -42,6 +46,8 @@ final class SettingsTourFocus: ObservableObject {
 /// pulse, or a steady tint under Reduce Motion) and the header says "Here". Every `TourSection(title, anchor:)` must be in
 /// `SettingsAnchors` and the other way round (`TourTeachesTests`).
 struct TourSection<Content: View>: View {
+    nonisolated static var tourCaption: String { "This is what the tour is showing" }
+
     let title: String
     let anchor: String
     @ViewBuilder let content: Content
@@ -63,7 +69,7 @@ struct TourSection<Content: View>: View {
             HStack(spacing: 6) {
                 Text(title).foregroundStyle(on ? Color.accentColor : Color.primary)
                 if on {
-                    Label("This is what the tour is showing", systemImage: "arrow.down")
+                    Label(focus.caption, systemImage: "arrow.down")
                         .font(.caption.bold()).foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Capsule().fill(Color.accentColor.opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))))

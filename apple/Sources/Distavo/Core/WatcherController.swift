@@ -262,6 +262,7 @@ final class WatcherController: ObservableObject {
         }
         meetingDetection.configure()
         wireSchedule(notifier: notifier)   // scheduled recording: notification buttons + the tick (off unless enabled)
+        capture.switchOnLiveAssist = { [weak self] in self?.switchOnLiveAssist(isDayMode: $0) }
         wireNamesLater()   // Ask Me Later reminders and the dropped-file question
         wireDayMap()   // the day map's window; nothing happens unless `recording.day_map` is on
         #if EDITION_DIRECT
@@ -539,7 +540,7 @@ final class WatcherController: ObservableObject {
         var changed = false
         if let recordings = access.recordings { config.recordingsDir = recordings.path; changed = true }
         if let notes = access.notes { config.notesDir = notes.path; changed = true }
-        if changed { persist() }
+        if changed { persist(backup: false) }
     }
 
     /// Second copy of a finished note in the configured vault folder (Vikunja #2954). Runs off
@@ -1136,19 +1137,28 @@ final class WatcherController: ObservableObject {
         isPaused.toggle()
         config.watchEnabled = !isPaused
         status = isPaused ? "Paused" : "Idle"
-        persist()
+        persist(backup: false)
     }
 
     func setInterval(_ seconds: Int) {
         config.watchIntervalSeconds = seconds
         watchIntervalSeconds = seconds
-        persist()
+        persist(backup: false)
+    }
+
+    /// "Live Assist…" clicked with a switch off (`LiveAssistSwitch`): a one-key menu toggle like the pause, so no
+    /// backup and no rescan. An open Settings window follows it (`SettingsModel.followLiveConfig`).
+    func switchOnLiveAssist(isDayMode: Bool) {
+        objectWillChange.send()   // `config` is not published
+        config = LiveAssistSwitch.switchedOn(config, isDayMode: isDayMode)
+        persist(backup: false)
+        log("Live assist switched on from the menu" + (isDayMode ? " (also during a day recording)" : ""))
     }
 
     func toggleAllowLocal() {
         allowLocalOllama.toggle()
         config.summarise.allowLocalFallback = allowLocalOllama
-        persist()
+        persist(backup: false)
         if allowLocalOllama {
             deferredBases.removeAll()
             processNow()
@@ -1262,10 +1272,22 @@ final class WatcherController: ObservableObject {
         persist()
     }
 
-    private func persist() {
+    /// `backup`: keep the bytes this save replaces in `config-backups/` (`ConfigBackups`; a failed backup is logged and
+    /// never stops the save). Settings saves, `saveSchedule`, the benchmark and an import/restore take one; the one-key
+    /// menu toggles (pause, interval, local Ollama) and the launch-time sandbox folder bookmarks do not, so a pause
+    /// toggled ten times cannot push the real Settings backups out of the newest 20. The next covered save backs up
+    /// whatever those left on disk.
+    private func persist(backup: Bool = true) {
         // A failed save (disk full, permissions) used to be dropped silently, so a change looked
         // saved until the next launch reverted it. Keep the in-memory config; record the failure.
-        do { try Config.save(config, to: Config.defaultConfigURL) }
+        do {
+            if backup {
+                let report = try ConfigBackups.save(config, to: Config.defaultConfigURL)
+                if let line = report.logLine { log(line) }
+            } else {
+                try Config.save(config, to: Config.defaultConfigURL)
+            }
+        }
         catch { log("Could not save settings: \(error.localizedDescription)") }
     }
 }

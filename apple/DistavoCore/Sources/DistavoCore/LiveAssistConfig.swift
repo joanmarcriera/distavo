@@ -19,6 +19,9 @@
 //    turns to a highlight colour;
 //  - `points_to_cover`: the owner's "[ ]" Quick Notes lines, ticked as they come up (`PointsToCover.swift`).
 //
+// `day_mode` (off on decode and for fresh installs; counts only while `enabled` is on; Direct edition): live assist
+// also runs during a day recording. Spec: docs/superpowers/specs/2026-12-22-day-live-assist-design.md.
+//
 // Ranges (clamped on init and on decode, a wrong-typed value falls back to its default, never fails the config):
 //  - `catch_up_minutes` 1...15 (default 3);
 //  - `max_cards_shown` 1...5 (default 2);
@@ -42,6 +45,7 @@ public struct LiveAssistConfig: Codable, Equatable, Sendable {
     public var talkBalance: Bool
     public var pointsToCover: Bool
     public var monologueSeconds: Int
+    public var dayMode: Bool
 
     public static let defaultCueCardsFolder = "cue-cards"
     public static let catchUpMinutesRange = 1...15
@@ -63,13 +67,15 @@ public struct LiveAssistConfig: Codable, Equatable, Sendable {
         case talkBalance = "talk_balance"
         case pointsToCover = "points_to_cover"
         case monologueSeconds = "monologue_seconds"
+        case dayMode = "day_mode"
     }
 
     public init(enabled: Bool = false, cueCards: Bool = false, catchUp: Bool = false, ask: Bool = false,
                 cueCardsFolder: String = LiveAssistConfig.defaultCueCardsFolder,
                 catchUpMinutes: Int = 3, maxCardsShown: Int = 2, cardCooldownSeconds: Int = 300,
                 openQuestion: Bool = false, talkBalance: Bool = false, pointsToCover: Bool = false,
-                monologueSeconds: Int = LiveAssistConfig.defaultMonologueSeconds) {
+                monologueSeconds: Int = LiveAssistConfig.defaultMonologueSeconds, dayMode: Bool = false) {
+        self.dayMode = dayMode
         self.openQuestion = openQuestion
         self.talkBalance = talkBalance
         self.pointsToCover = pointsToCover
@@ -105,6 +111,7 @@ public struct LiveAssistConfig: Codable, Equatable, Sendable {
         talkBalance = bool(.talkBalance, d.talkBalance)
         pointsToCover = bool(.pointsToCover, d.pointsToCover)
         monologueSeconds = Self.clamp(int(.monologueSeconds, d.monologueSeconds), Self.monologueSecondsRange)
+        dayMode = bool(.dayMode, d.dayMode)
     }
 
     static func clamp(_ v: Int, _ r: ClosedRange<Int>) -> Int { min(max(v, r.lowerBound), r.upperBound) }
@@ -117,6 +124,7 @@ public struct LiveAssistConfig: Codable, Equatable, Sendable {
     public var openQuestionOn: Bool { enabled && openQuestion }
     public var talkBalanceOn: Bool { enabled && talkBalance }
     public var pointsToCoverOn: Bool { enabled && pointsToCover }
+    public var dayModeOn: Bool { enabled && dayMode }
 
     // MARK: Paths
 

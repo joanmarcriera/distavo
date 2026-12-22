@@ -54,6 +54,12 @@ final class MeetingCaptureController: ObservableObject {
     private var dayCutter: DaySessionCutter?
     private var dayStartedAt: Date?
     private var dayTake = 0
+    /// `live_assist.day_mode`: which call apps held the microphone, over the whole day (`DayCallMarks`).
+    private var dayCallMarks = DayCallMarks()
+    /// The take being stopped is saved whole whatever its marks: its disk could not be written.
+    private var saveTakeAsOne = false
+    /// The day takes being cut at their marks, one after another, beside the take that records.
+    private var dayCutChain: Task<Void, Never>?
     /// "day · 2 sessions" while day mode runs, for the menu; nil otherwise.
     @Published private(set) var dayModeLabel: String?
     #endif
@@ -145,10 +151,21 @@ final class MeetingCaptureController: ObservableObject {
     /// Live assist (docs/live-assist.md): `begin` after the recorder starts, `end` on every stop path.
     /// `quickNotePoints`: the "[ ]" points typed so far in Quick Notes (the reader the note uses too);
     /// `onPointsHeard`: ticks them in the Quick Notes panel (never in the Live Assist panel, which screen sharing shows).
-    private(set) lazy var liveAssist = LiveAssistController(
-        configProvider: configProvider, notify: notify, log: log,
-        quickNotePoints: { [weak self] in PointsToCover.parse(self?.quickNotes.pad) },
-        onPointsHeard: { [weak self] keys in self?.quickNotes.setHeardPoints(keys) })
+    private(set) lazy var liveAssist: LiveAssistController = {
+        let live = LiveAssistController(
+            configProvider: configProvider, notify: notify, log: log,
+            quickNotePoints: { [weak self] in PointsToCover.parse(self?.quickNotes.pad) },
+            onPointsHeard: { [weak self] keys in self?.quickNotes.setHeardPoints(keys) })
+        live.model.onKeyMoment = { [weak self] in self?.markKeyMoment() }
+        live.model.onNewMeeting = { [weak self] in self?.markNewMeeting() }
+        live.model.onPeople = { [weak self] in self?.quickNotes.showPeople() }
+        return live
+    }()
+
+    /// The Live Assist panel's buttons follow what the running recording takes.
+    private func syncLiveAssistButtons() {
+        liveAssist.setButtons(recording: isRecording, newMeeting: newMeetingMarkerAvailable)
+    }
 
     private var silenceMonitor: SilenceMonitor?
     /// "Was this two meetings?" (`TwoMeetingsSplit`): fed the same once-a-second levels as the silence monitor,
@@ -283,9 +300,52 @@ final class MeetingCaptureController: ObservableObject {
     /// "Quick Notes…" menu item: open the floating notes panel (recording only).
     func showQuickNotes() { quickNotes.showPanel() }
 
-    /// "Live Assist…" menu item (docs/live-assist.md), shown while recording with live assist switched on.
-    func showLiveAssist() { liveAssist.showPanel() }
-    var liveAssistEnabled: Bool { configProvider().liveAssist.enabled }
+    /// "Live Assist…" menu item (docs/live-assist.md): in the menu while anything records, and the click is the
+    /// consent (`LiveAssistSwitch`): what is off is switched on, and live text starts for the running recording.
+    func showLiveAssist() {
+        guard isRecording else { return }   // the take may have ended while the menu was open
+        switch LiveAssistSwitch.click(config: configProvider(), isDayMode: isDayMode,
+                                      hardwareSupported: HardwareProbe.supportsEmbeddedTranscription) {
+        case .explain(let why):
+            liveAssist.showReason(why)
+            syncLiveAssistButtons()
+            return
+        case .switchOn:
+            switchOnLiveAssist?(isDayMode)
+        case .show:
+            break
+        }
+        applyLiveAssistConfig()
+        liveAssist.showPanel()   // last: beginning closes the panel first
+    }
+
+    /// Set by the watcher: save the switches the owner's click turned on (`LiveAssistSwitch.switchedOn`).
+    var switchOnLiveAssist: ((Bool) -> Void)?
+
+    /// The config changed while a recording runs (the menu's click, a Settings save): the new-meeting marker, then
+    /// live assist begins or ends to match, then the panel's buttons (beginning resets them).
+    private func applyLiveAssistConfig() {
+        guard isRecording else { return }
+        applyNewMeetingMarkerConfig()   // #6668; a day take takes marks with `live_assist.day_mode`
+        followLiveAssistSwitches()
+        syncLiveAssistButtons()
+    }
+
+    private func followLiveAssistSwitches() {
+        guard #available(macOS 14.4, *), let recorder = recorder as? MeetingRecorder else { return }
+        switch LiveAssistSwitch.follow(config: configProvider(), isDayMode: isDayMode, recording: isRecording,
+                                       hasSession: liveAssist.hasSession) {
+        case .begin:
+            #if EDITION_DIRECT
+            dayCallMarks = DayCallMarks()   // marks from this moment only
+            #endif
+            liveAssist.beginDuringRecording(recorder: recorder, isDayMode: isDayMode, takeStartedAt: capStartUptime)
+        case .end:
+            liveAssist.end(discard: true)
+        case .nothing:
+            break
+        }
+    }
 
     private let recordHotkey = RecordHotkeyModel()
 
@@ -314,7 +374,7 @@ final class MeetingCaptureController: ObservableObject {
     /// Settings changed: re-register (or release) the hotkey of a running recording.
     func applyKeyMomentHotkeyConfig() {
         applyRecordHotkeyConfig()   // #4001: the record shortcut (and its clash check) follows the same changes
-        applyNewMeetingMarkerConfig()   // #6668: the new-meeting marker and its shortcut, the same way
+        applyLiveAssistConfig()   // and the new-meeting marker (#6668) and its shortcut, the same way
         guard isRecording else { return }
         let cfg = configProvider().recording
         if let problem = keyMoments.updateHotkey(cfg.bookmarkHotkeyEnabled ? cfg.bookmarkHotkey : nil) {
@@ -484,6 +544,7 @@ final class MeetingCaptureController: ObservableObject {
         beginNewMeetingMarks()   // `recording.new_meeting_marker`; nothing at all with it off
         log("Meeting recording started → \(recorder.fileURL?.lastPathComponent ?? "?")")
         liveAssist.begin(recorder: recorder, isDayMode: isDayMode)
+        syncLiveAssistButtons()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             // A Timer fires from the main run loop, so run the tick in place
             // (not as a main-queue job): if it ends in a modal dialog (manual
@@ -587,7 +648,15 @@ final class MeetingCaptureController: ObservableObject {
         // "Was this two meetings?" (`TwoMeetingsSplit`): only with the option on, and only when somebody is at
         // the Mac to answer (never after a silence stop, the length limit or a quit). nil = nothing changes.
         // Never when a plan from the owner's marks will cut the take: they already said where (`NewMeetingMarks`).
-        let marksPlan = newMeetingStopPlan(quitting: quitting, storage: storage)   // nil = no mark used
+        var asOne = storage
+        #if EDITION_DIRECT
+        if saveTakeAsOne { asOne = true; saveTakeAsOne = false }
+        #endif
+        let marksPlan = newMeetingStopPlan(quitting: quitting, storage: asOne)   // nil = no mark used
+        #if EDITION_DIRECT
+        // A day take cut at its marks is one session per part (the cutter counted it as one).
+        if daySession { for _ in marksPlan?.cuts ?? [] { dayCutter?.countManualSession() } }
+        #endif
         // The day map (`recording.day_map`) replaces "Was this two meetings?" for a long take it can cut. With the
         // option off `dayMapOffer` returns at once: nothing runs, nothing is logged, the stop path is as it was.
         let dayMap = dayMapOffer(config: config, stop: stopKind, hasMarksPlan: marksPlan != nil)
@@ -595,7 +664,8 @@ final class MeetingCaptureController: ObservableObject {
             && marksPlan == nil && dayMap == nil ? twoMeetings.suggestion() : nil
         // Quitting: the take stays a `.part`. Finalising runs in the background and the process is about to
         // exit, so it is left to start-up recovery (which also restores the people typed in Quick Notes).
-        liveAssist.end(discard: quitting || daySession)   // every stop reason passes here
+        // Every stop reason passes here. A day take's end is not the live session's end (`live_assist.day_mode`).
+        if daySession { liveAssist.detachTake() } else { liveAssist.end(discard: quitting) }
         let outcome = recorder.stop(deferFinalize: ask || wantsCalendar || quitting || splitOffer != nil || marksPlan != nil || dayMap != nil)
         self.recorder = nil
         isRecording = false
@@ -618,11 +688,19 @@ final class MeetingCaptureController: ObservableObject {
         }
         stopInFlight = true   // the calendar lookup: the stop question is coming, a reminder must not open a form first
         Task { @MainActor [weak self] in
-            let match = await CalendarRecordingStep.lookup(start: recStart, config: config)
+            // A day take that is cut is matched part by part (`finishHalves`), so it keeps the events themselves.
+            var events: [CalendarCandidate] = []
+            var match: CalendarMatch?
+            if daySession, marksPlan != nil {
+                events = await CalendarRecordingStep.candidates(start: recStart, config: config)
+            } else {
+                match = await CalendarRecordingStep.lookup(start: recStart, config: config)
+            }
             self?.stopInFlight = false
             self?.finishStop(recorder: recorder, outcome: outcome, config: config, silenceMinutes: silenceMinutes,
                              capHours: capHours, ask: ask, recStart: recStart, calendarMatch: match, heldForCalendar: true,
-                             typedPeople: typedPeople, split: splitOffer, marksPlan: marksPlan, quiet: daySession, dayMap: dayMap)
+                             typedPeople: typedPeople, split: splitOffer, marksPlan: marksPlan, quiet: daySession, dayMap: dayMap,
+                             dayEvents: events)
         }
     }
 
@@ -634,7 +712,7 @@ final class MeetingCaptureController: ObservableObject {
                             silenceMinutes: Int?, capHours: Int? = nil, ask: Bool, recStart: Date,
                             calendarMatch: CalendarMatch?, heldForCalendar: Bool, typedPeople: String = "",
                             split: TwoMeetingsSplit.Suggestion? = nil, marksPlan: SplitPlan? = nil, quiet: Bool = false,
-                            dayMap: DayMap.Map? = nil) {
+                            dayMap: DayMap.Map? = nil, dayEvents: [CalendarCandidate] = []) {
         // The day map comes before the calendar step: a day is not one event, so nothing is renamed to it. A match
         // is applied only if the owner saves the take as one (`MeetingCaptureController+DayMap.swift`).
         if let dayMap {
@@ -651,6 +729,13 @@ final class MeetingCaptureController: ObservableObject {
         }
         // The owner marked where the next meeting began (`NewMeetingMarks`): no question, the marks are the answer.
         if let marksPlan {
+            #if EDITION_DIRECT
+            if quiet {   // a day take: no question, no notification, and the next take does not wait for the cut
+                cutDayTake(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config, recStart: recStart,
+                           events: dayEvents, typedPeople: typedPeople, plan: marksPlan)
+                return
+            }
+            #endif
             finishAsTwo(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config, ask: ask,
                         recStart: recStart, calendarMatch: calendarMatch, typedPeople: typedPeople, plan: marksPlan,
                         silenceMinutes: silenceMinutes, capHours: capHours)
@@ -811,22 +896,9 @@ final class MeetingCaptureController: ObservableObject {
     private func finishAsTwo(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, savedURL: URL, config: Config,
                              ask: Bool, recStart: Date, calendarMatch: CalendarMatch?, typedPeople: String,
                              plan: SplitPlan, silenceMinutes: Int? = nil, capHours: Int? = nil) {
-        let fm = FileManager.default
         let part = savedURL.appendingPathExtension("part")
         let folder = savedURL.deletingLastPathComponent()
-        // A free name at each part's own start (a second later if that one is taken, never one another part takes).
-        var taken = Set<String>()
-        var secondURLs: [URL] = []
-        for cut in plan.cuts {
-            let start = recStart.addingTimeInterval(cut)
-            let free = (0..<5).lazy
-                .map { folder.appendingPathComponent(MeetingRecorder.fileName(for: start.addingTimeInterval(Double($0)))) }
-                .first { !fm.fileExists(atPath: $0.path) && !fm.fileExists(atPath: $0.appendingPathExtension("part").path)
-                    && !taken.contains($0.lastPathComponent) }
-            guard let free else { break }
-            taken.insert(free.lastPathComponent)
-            secondURLs.append(free)
-        }
+        let secondURLs = laterPartURLs(plan: plan, recStart: recStart, beside: savedURL)
         let namesFound = secondURLs.count == plan.cuts.count
         // No new recording until every part is asked about and handed over (same guard as the speakers window).
         stopQuestionOpen = true
@@ -835,6 +907,7 @@ final class MeetingCaptureController: ObservableObject {
             var failure = "no free file name for a part"
             var made = 0
             var noRoom = false
+            var cutError: Error?
             if namesFound {
                 let secondParts = secondURLs.map { $0.appendingPathExtension("part") }
                 // Cutting writes about the take's size again before the head replaces it: look first (an unreadable
@@ -850,15 +923,18 @@ final class MeetingCaptureController: ObservableObject {
                 }.value
                 made = result.done
                 noRoom = result.noRoom
+                cutError = result.error
                 if noRoom { failure = "no room to cut: \(result.megabytes[0]) MB needed, \(result.megabytes[1]) MB free" }
                 else if let error = result.error { failure = error.localizedDescription }
             }
             guard let self else { return }   // the take is still a `.part`: finalised at the next launch
             self.cuttingParts = false
             defer { self.stopQuestionOpen = false }
+            let atRisk = self.recoverFailedCut(cutError, recorder: recorder)
             guard made > 0 else {
                 self.log("Could not split the recording (\(failure)) - keeping it as one")
-                if noRoom { self.notify(SplitPlan.noRoomNotice.title, SplitPlan.noRoomNotice.body) }
+                if let atRisk { self.notify(atRisk.title, atRisk.body) }
+                else if noRoom { self.notify(SplitPlan.noRoomNotice.title, SplitPlan.noRoomNotice.body) }
                 else { self.notify("Could not split the recording", "It is saved as one recording, exactly as it was recorded.") }
                 self.finishSaved(recorder: recorder, outcome: outcome, savedURL: savedURL, config: config,
                                  silenceMinutes: silenceMinutes, capHours: capHours, ask: ask, calendarMatch: calendarMatch,
@@ -867,8 +943,8 @@ final class MeetingCaptureController: ObservableObject {
             }
             if made < plan.cuts.count {
                 self.log("Could not make every cut (\(failure)): \(made) of \(plan.cuts.count) made, the rest stays in the first part")
-                self.notify("Could not split the recording everywhere",
-                            "Some cuts could not be made. What was not cut stays in the first part, exactly as it was recorded.")
+                self.notify(atRisk?.title ?? "Could not split the recording everywhere",
+                            atRisk?.body ?? "Some cuts could not be made. What was not cut stays in the first part, exactly as it was recorded.")
             }
             self.finishHalves(recorder: recorder, outcome: outcome, parts: [savedURL] + secondURLs.suffix(made), config: config,
                               ask: ask, calendarMatch: calendarMatch, typedPeople: typedPeople, plan: plan.keepingLast(made),
@@ -876,17 +952,127 @@ final class MeetingCaptureController: ObservableObject {
         }
     }
 
+    /// A free name at each later part's own start (a second later if that one is taken, never one another part
+    /// takes); fewer than `plan.cuts` when one could not be found.
+    @available(macOS 14.4, *)
+    private func laterPartURLs(plan: SplitPlan, recStart: Date, beside savedURL: URL) -> [URL] {
+        let fm = FileManager.default
+        let folder = savedURL.deletingLastPathComponent()
+        var taken = Set<String>()
+        var urls: [URL] = []
+        for cut in plan.cuts {
+            let start = recStart.addingTimeInterval(cut)
+            let free = (0..<5).lazy
+                .map { folder.appendingPathComponent(MeetingRecorder.fileName(for: start.addingTimeInterval(Double($0)))) }
+                .first { !fm.fileExists(atPath: $0.path) && !fm.fileExists(atPath: $0.appendingPathExtension("part").path)
+                    && !taken.contains($0.lastPathComponent) }
+            guard let free else { break }
+            taken.insert(free.lastPathComponent)
+            urls.append(free)
+        }
+        return urls
+    }
+
+    #if EDITION_DIRECT
+    /// A day take with new-meeting marks is cut beside the take that now records (`live_assist.day_mode`). Safe
+    /// there: the finished take is a closed `.part`, the cut writes hidden temporary files and `.part` names from
+    /// before the next take started, and start-up recovery runs only at launch. Nothing here holds up a start
+    /// (`cuttingParts` stays false). Each part is a day session of its own. No question and no notification; a cut
+    /// that cannot be made leaves one log line and the take saved whole.
+    @available(macOS 14.4, *)
+    private func cutDayTake(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, savedURL: URL, config: Config,
+                            recStart: Date, events: [CalendarCandidate], typedPeople: String, plan: SplitPlan) {
+        let part = savedURL.appendingPathExtension("part")
+        let folder = savedURL.deletingLastPathComponent()
+        let recordingsDir = folderProvider()
+        let workDir = Config.resolvePath(config.workDir)
+        let secondURLs = laterPartURLs(plan: plan, recStart: recStart, beside: savedURL)
+        let takeBase = DistavoState.baseFor(recordingsDir: recordingsDir, path: savedURL)
+        let bases = secondURLs.map { DistavoState.baseFor(recordingsDir: recordingsDir, path: $0) }
+        let starts = plan.cuts.map { recStart.addingTimeInterval($0) }
+        let previous = dayCutChain
+        dayCutChain = Task { @MainActor [weak self] in
+            await previous?.value
+            var made = 0
+            var problem: String? = "no free file name for a part"
+            var cutError: Error?
+            if secondURLs.count == plan.cuts.count {
+                let secondParts = secondURLs.map { $0.appendingPathExtension("part") }
+                let result = await Task.detached(priority: .utility) { () -> (made: Int, problem: String?, error: Error?) in
+                    let bytes = Int64(DistavoState.fileSize(part) ?? 0)
+                    let free = RecordingStorage.freeBytes(at: folder)
+                    guard SplitPlan.hasRoomToCut(partBytes: bytes, freeBytes: free) else {
+                        return (0, "no room to cut: \(SplitPlan.roomNeeded(partBytes: bytes) / 1_000_000) MB needed, "
+                                + "\((free ?? 0) / 1_000_000) MB free", nil)
+                    }
+                    // Before the cut: no part may exist without the sidecar that makes it a day session.
+                    do {
+                        try DaySessionParts.write(workDir: workDir, takeBase: takeBase, partBases: bases,
+                                                  starts: starts, takeStarted: recStart, takeSeconds: plan.duration)
+                    } catch { return (0, "the parts' day sessions could not be written", nil) }
+                    let cut = plan.cutParts(part: part, secondParts: secondParts)
+                    return (cut.done, cut.error?.localizedDescription, cut.error)
+                }.value
+                made = result.made
+                problem = result.problem
+                cutError = result.error
+            }
+            DaySessionParts.remove(workDir: workDir, bases: Array(bases.dropLast(made)))
+            guard let self else { return }   // the take is still a `.part`: finalised at the next launch
+            // Day mode notifies nothing, except when audio was at risk.
+            let atRisk = self.recoverFailedCut(cutError, recorder: recorder)
+            if let problem {
+                self.log("Day recording: \(made) of \(plan.cuts.count) cuts made (\(atRisk?.body ?? problem))")
+            }
+            if let atRisk { self.notify(atRisk.title, atRisk.body) }
+            guard made > 0 else {
+                // Saved as one: the whole take's own match, as for any session.
+                var url = savedURL
+                if let match = CalendarRecordingStep.match(start: recStart, end: recStart.addingTimeInterval(plan.duration),
+                                                           candidates: events, config: config) {
+                    url = CalendarRecordingStep.apply(match, recording: savedURL, start: recStart, config: config,
+                                                      recordingsDir: recordingsDir, log: self.log)
+                }
+                self.finishSaved(recorder: recorder, outcome: outcome, savedURL: url, config: config,
+                                 silenceMinutes: nil, capHours: nil, ask: false, calendarMatch: nil,
+                                 heldForCalendar: true, typedPeople: typedPeople, quiet: true, recStart: recStart)
+                return
+            }
+            self.finishHalves(recorder: recorder, outcome: outcome, parts: [savedURL] + secondURLs.suffix(made),
+                              config: config, ask: false, calendarMatch: nil, typedPeople: typedPeople,
+                              plan: plan.keepingLast(made), silenceMinutes: nil, capHours: nil, quiet: true,
+                              dayCalendar: (recStart, events))
+        }
+    }
+    #endif
+
+    /// After a failed cut: what to tell the owner when audio was at risk (nil = nothing was touched). A second
+    /// half that ended up under another name is handed to the pipeline now rather than at the next launch.
+    @available(macOS 14.4, *)
+    private func recoverFailedCut(_ error: Error?, recorder: MeetingRecorder) -> (title: String, body: String)? {
+        if case .tailRenamed(let orphan) = error as? TwoMeetingsSplit.SplitError {
+            recorder.finalizeHalf(part: orphan, to: orphan.deletingPathExtension())
+        }
+        return TwoMeetingsSplit.atRiskNotice(for: error)
+    }
+
     /// Every part exists as a `.part` file: sidecars, the speakers question per part, hand-over to the pipeline.
     @available(macOS 14.4, *)
     private func finishHalves(recorder: MeetingRecorder, outcome: MeetingRecorder.Outcome, parts: [URL],
                               config: Config, ask: Bool, calendarMatch: CalendarMatch?, typedPeople: String,
-                              plan: SplitPlan, silenceMinutes: Int?, capHours: Int?) {
+                              plan: SplitPlan, silenceMinutes: Int?, capHours: Int?, quiet: Bool = false,
+                              dayCalendar: (start: Date, events: [CalendarCandidate])? = nil) {
+        var parts = parts
         let recordingsDir = folderProvider()
         let recDir = recordingsDir.standardizedFileURL.path
         func source(_ url: URL) -> String {
             let full = url.standardizedFileURL.path
             return full.hasPrefix(recDir + "/") ? String(full.dropFirst(recDir.count + 1)) : url.lastPathComponent
         }
+        // Read before the routing, which moves them to the part they were typed in.
+        let peopleIndex = plan.partForTypedPeople(
+            workDir: Config.resolvePath(config.workDir),
+            firstBase: DistavoState.baseFor(recordingsDir: recordingsDir, path: parts[0]))
         do {
             let moved = try plan.route(
                 workDir: Config.resolvePath(config.workDir),
@@ -898,7 +1084,21 @@ final class MeetingCaptureController: ObservableObject {
         } catch {
             log("Could not move the typed notes or key moments to the later recordings: \(error.localizedDescription)")
         }
+        // A day take: each part is matched with the calendar on its own stretch, and a part with no event of its
+        // own keeps its name. After the routing: a rename moves every sidecar of the part with it.
+        if let day = dayCalendar, !day.events.isEmpty {
+            let matches = CalendarMatcher.bestPerPart(
+                recordingStart: day.start, ranges: plan.ranges, candidates: day.events,
+                calendarIDs: config.calendar.calendars, ownerName: config.noteOwner)
+            for (index, match) in matches.enumerated() where index < parts.count {
+                guard let match else { continue }
+                parts[index] = CalendarRecordingStep.apply(
+                    match, recording: parts[index], start: day.start.addingTimeInterval(plan.partStart(index)),
+                    config: config, recordingsDir: recordingsDir, log: log)
+            }
+        }
         let first = parts[0]
+        let peoplePart = min(peopleIndex, parts.count - 1)
         log("Recording split into \(parts.count): \(parts.map(\.lastPathComponent).joined(separator: ", "))")
         markRecorderTakes(parts, config: config)
 
@@ -910,8 +1110,9 @@ final class MeetingCaptureController: ObservableObject {
                 let detection = startLanguageDetection(partURL: url.appendingPathExtension("part"))
                 let answer = askSpeakers(
                     for: url, config: config, detection: detection,
-                    // What was typed, and the calendar event, belong to the meeting the recording started with.
-                    typedOthers: isFirst ? typedPeople : "",
+                    // Typed names belong to the meeting they were typed in; the calendar event to the one the
+                    // recording started with.
+                    typedOthers: index == peoplePart ? typedPeople : "",
                     prefillOthers: isFirst && config.calendar.attendeesAsParticipants
                         ? (calendarMatch?.attendees ?? []).joined(separator: ", ") : "",
                     systemAudioHeard: outcome.systemAudioHeard, heading: plan.headings[index],
@@ -928,11 +1129,12 @@ final class MeetingCaptureController: ObservableObject {
                 }
             }
         } else {
-            keepTypedPeople(typedPeople, for: first, config: config)
+            keepTypedPeople(typedPeople, for: parts[peoplePart], config: config)
             recorder.finalizeDeferred(as: first)
             for url in parts.dropFirst() { recorder.finalizeHalf(part: url.appendingPathExtension("part"), to: url) }
         }
         let names = parts.map(\.lastPathComponent)
+        if quiet { return }   // day mode: saved like any session, with no notification
         notify(SplitPlan.noticeTitle(parts: parts.count),
                "\(names.count == 2 ? names.joined(separator: " and ") : names.joined(separator: ", ")) - Distavo will transcribe them shortly.")
         // Why the recording ended, when nobody ended it: said once, as for a recording saved whole.
@@ -1001,6 +1203,7 @@ final class MeetingCaptureController: ObservableObject {
             // limit of one recording does) and the next take's start decides, through its three tries and the
             // free-space refusal. The day ends only if no take can start (`startNextDayTake`).
             dayCutter?.countManualSession()
+            saveTakeAsOne = true   // cutting copies the take, and this disk has just failed to take it
             stop(reason: .daySession)
             startNextDayTake()
             return
@@ -1408,6 +1611,8 @@ final class MeetingCaptureController: ObservableObject {
                                      now: ProcessInfo.processInfo.systemUptime)
         dayStartedAt = Date()
         dayTake = 0
+        dayCallMarks = DayCallMarks()
+        saveTakeAsOne = false
         log("Day recording started (\(length.menuTitle.lowercased()))")
         Task {
             await start()
@@ -1451,6 +1656,7 @@ final class MeetingCaptureController: ObservableObject {
     /// Once a second, after the other checks. Returns true when the running take ended.
     private func dayTick(levels: (mic: Float, system: Float)) -> Bool {
         guard var cutter = dayCutter, let dayStartedAt else { return false }
+        tickDayLiveAssist()
         let event = cutter.ingest(mic: levels.mic, system: levels.system, at: ProcessInfo.processInfo.systemUptime,
                                   wallElapsed: Date().timeIntervalSince(dayStartedAt))
         dayCutter = cutter
@@ -1461,6 +1667,7 @@ final class MeetingCaptureController: ObservableObject {
             return false
         case .endSession(let silentFor):
             log("Day recording: session ended after \(Int(silentFor / 60)) min without sound")
+            liveAssist.meetingChanged(.takeChange)
             stop(reason: .daySession)
             startNextDayTake()
         case .discardTake:
@@ -1472,6 +1679,38 @@ final class MeetingCaptureController: ObservableObject {
         }
         updateDayLabel()
         return true
+    }
+
+    /// Once a second while the day records: what live assist does with `live_assist.day_mode`. With the key off
+    /// nothing is read (no look at which apps hold the microphone).
+    private func tickDayLiveAssist() {
+        let config = configProvider()
+        guard config.liveAssist.dayModeOn else {
+            liveAssist.endDay()
+            dayCallMarks = DayCallMarks()
+            return
+        }
+        let call = dayCallActive(config)
+        syncLiveAssistButtons()
+        liveAssist.dayTick(callActive: call)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let mark = dayCallMarks.observe(now: now, callActive: call) { setCallMark(mark, now: now) }
+    }
+
+    /// A call started or ended: a new-meeting mark in the running take, the same as the owner's own.
+    private func setCallMark(_ mark: DayCallMarks.Mark, now: TimeInterval) {
+        // A release noticed after the take changed belongs to the take before: that change already divides.
+        guard let inTake = mark.elapsed(takeStartedAt: capStartUptime),
+              newMeetingMarks.mark(atUptime: mark.at) != nil else { return }
+        syncNewMeetingMarkCount()
+        log("Day recording: new-meeting mark from the call app (\(mark.kind.rawValue)) at \(TwoMeetingsSplit.clock(inTake))")
+        liveAssist.meetingChanged(.mark, secondsAgo: now - mark.at)
+    }
+
+    /// Whether a listed call app holds the microphone now; nil = unreadable.
+    private func dayCallActive(_ config: Config) -> Bool? {
+        if let tape = TestTape.shared { return tape.callActive }   // never the real call apps during a test
+        return CallEndStop.callActive(capturing: MeetingDetectionController.capturingBundleIDs(), config: config.meetingDetection)
     }
 
     /// Nothing was heard in the running take: throw it away. Not when the owner typed Quick Notes or marked a
@@ -1487,9 +1726,10 @@ final class MeetingCaptureController: ObservableObject {
         timer = nil
         endSilenceTracking()
         let name = recorder.discard()
-        liveAssist.end(discard: true)
+        liveAssist.detachTake()
         self.recorder = nil
         isRecording = false
+        endNewMeetingMarks()   // or its shortcut would outlive the take
         quickNotes.endAndDelete()
         keyMoments.endAndDelete()
         if let name { removeDaySidecar(fileName: name) }
@@ -1532,6 +1772,7 @@ final class MeetingCaptureController: ObservableObject {
     }
 
     private func clearDay() {
+        liveAssist.endDay()   // whatever ended the day
         dayCutter = nil
         dayStartedAt = nil
         dayModeLabel = nil
@@ -2023,6 +2264,7 @@ final class MeetingCaptureController: ObservableObject {
     /// One-time, plain-language explanation before any system prompt appears.
     /// Returns false if the user cancels.
     private func runPreflightIfNeeded() -> Bool {
+        if TestTape.shared != nil { return true }
         guard !UserDefaults.standard.bool(forKey: Self.preflightKey) else { return true }
         let alert = NSAlert()
         alert.messageText = "Record meetings with Distavo"
@@ -2052,6 +2294,7 @@ final class MeetingCaptureController: ObservableObject {
     }
 
     private func ensureMicrophoneAccess() async -> Bool {
+        if TestTape.shared != nil { return true }   // DEBUG + test home: the recorder reads a file
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true

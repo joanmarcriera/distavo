@@ -12,7 +12,7 @@ struct KeyMomentsSection: View {
     @AppStorage(KeyMomentsModel.hotkeyErrorKey) private var hotkeyError = ""
 
     var body: some View {
-        Section("Key moments") {
+        TourSection("Key moments", anchor: "key-moments") {
             Toggle("Mark key moments with a keyboard shortcut",
                    isOn: $model.draft.recording.bookmarkHotkeyEnabled)
                 .withHelp("While a recording runs, the shortcut drops a marker at that moment from any app, without switching windows. The note then lists each marker with its time and the sentence being spoken, and Export Key Moment Clips… in the menu cuts an audio clip around each one. It is only active during a recording and needs no extra permission. The menu item Mark Key Moment does the same without a shortcut.")

@@ -17,7 +17,7 @@ struct VocabularySection: View {
     }
 
     var body: some View {
-        Section("Vocabulary") {
+        TourSection("Vocabulary", anchor: "vocabulary") {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Names and jargon").font(.callout)

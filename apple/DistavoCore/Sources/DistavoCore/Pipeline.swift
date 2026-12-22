@@ -639,10 +639,11 @@ public enum Pipeline {
                 lap("day mode")
                 // Never deleted whatever the voices say: the owner's own notes or key moments, a session
                 // transcribed in parts (a part may be missing), labels that are the stereo channels.
-                let ownerNotes = (ScratchpadNotes.load(workDir: workDir, base: sourceBase)?.hasContent ?? false)
-                    || !(RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.marks.isEmpty ?? true)
+                let ownerNotes = DayModeVoiceCheck.ownerTouched(workDir: workDir, base: sourceBase)
+                // A part of a cut take is protected by what protected the whole take.
                 let protection = DayModeVoiceCheck.protection(
                     ownerNotes: ownerNotes, transcribedInParts: !longParts.isEmpty, channelLabelled: channelLabelled)
+                    ?? session.takeProtection.map { DayModeVoiceCheck.Reason(rawValue: $0) ?? .ownerNotes }
                 // A session with a note already (it was processed before day mode judged it) is kept too.
                 let hasNote = FileManager.default.fileExists(atPath: notePath.path)
                 var action = DayModeVoiceCheck.action(for: verdict, deleteEnabled: config.dayMode.deleteWithoutMyVoice,

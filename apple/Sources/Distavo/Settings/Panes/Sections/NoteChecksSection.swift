@@ -8,7 +8,7 @@ struct NoteChecksSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Section("Checks on the note") {
+        TourSection("Checks on the note", anchor: "note-checks") {
             Toggle("Warnings at the top of the note", isOn: $model.draft.notes.warningsOnTop)
                 .withHelp("Puts what Distavo noticed (a recording that stops mid-sentence, words removed by the offensive-word guard, one person under several spellings, an unsure language detection) in a “Check this note” box under the title. Obsidian shows it as a warning callout. The same lines stay in the footer.")
             Toggle("Resolve dates like “Friday” in tasks", isOn: $model.draft.summarise.resolveRelativeDates)

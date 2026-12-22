@@ -18,7 +18,7 @@ struct NamesSection: View {
     """
 
     var body: some View {
-        Section("Names and owners") {
+        TourSection("Names and owners", anchor: "names-and-owners") {
             Toggle("Check names in notes", isOn: $model.draft.summarise.nameCheck)
                 .withHelp("Pins your name from “Note owner” below in the summary instructions (when it is a real name, not “Me”), merges the spellings you list in your names file into one name, says in the footer when one person still appears under several spellings, and sets a task’s owner to “unassigned” when nobody by that name appears in the transcript. Highlights and quoted evidence are never rewritten.")
             HStack {

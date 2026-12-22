@@ -14,7 +14,7 @@ struct CalendarSection: View {
     private var cal: Binding<CalendarConfig> { $model.draft.calendar }
 
     var body: some View {
-        Section("Calendar") {
+        TourSection("Calendar", anchor: "calendar") {
             Toggle("Name notes after the calendar event", isOn: cal.enabled)
                 .withHelp("When a recording closely matches an event in your calendar (overlapping at least 5 minutes, and the event not much longer or shorter than the recording), that event's title becomes the note's title and its attendees are used as the meeting's participants. Only events you organise or have accepted are used (never unanswered invitations); all-day, declined and cancelled events and subscribed calendars are ignored; with no match nothing changes. Distavo only reads your calendar: it never changes it, and nothing leaves your Mac. macOS asks for permission the first time you press ‘Allow calendar access…’.")
             if model.draft.calendar.enabled {

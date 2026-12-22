@@ -10,7 +10,7 @@ final class SettingsPanesTests: XCTestCase {
     }
 
     func testOtherPanesAlwaysVisibleAndOrdered() {
-        let expected: [SettingsPane] = [.general, .recording, .transcription, .notes, .summaries, .connections, .about]
+        let expected: [SettingsPane] = [.general, .features, .recording, .transcription, .notes, .summaries, .connections, .about]
         XCTAssertEqual(SettingsPane.visible(hasUpdates: false), expected)
         XCTAssertEqual(SettingsPane.visible(hasUpdates: true).last, .about)
     }

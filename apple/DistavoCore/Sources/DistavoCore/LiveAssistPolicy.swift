@@ -1,8 +1,9 @@
 // LiveAssistPolicy.swift — whether live assist starts when a recording starts, and why not. Spec: docs/live-assist.md.
 //
-// One pure decision, made once per recording by the app (`LiveAssistController`):
+// One pure decision, made by the app (`LiveAssistController`) when a recording starts, when live assist is switched
+// on during one (`LiveAssistSwitch`) and, in a day, each time the model is loaded:
 //  - `.off`: say nothing and open no panel. The master switch `live_assist.enabled` is off, or the recording is a
-//    day-mode take (day mode keeps live assist off: nobody is in a call, and nobody is at the Mac to read it).
+//    day-mode take without `live_assist.day_mode`.
 //  - `.blocked(reason)`: the owner asked for live assist but it cannot run for this recording; the panel opens and
 //    shows the reason. No transcriber is started, nothing is downloaded.
 //  - `.start(canPause:)`: start the live transcriber. `canPause` is true when the meeting language is not known
@@ -16,7 +17,8 @@
 //  - `transcribe.language` is pinned to a non-English code.
 // On auto it starts, whatever "Languages I speak" says (the owner pauses it for a non-English meeting).
 // Codes compare on their base, case-insensitively: "en", "EN", "en-GB", "en_US" are English; "", "auto" are auto.
-// The model check never downloads: the Fast (Parakeet) model must already be on disk.
+// The model check never downloads: the Fast (Parakeet) model must already be on disk. When it is missing the panel
+// offers to install it (`LiveModelInstall`: only the owner's click starts a download) and the decision is retried.
 //
 // `LiveRequestGate`: Catch me up and Ask send at most one request to the local model at a time. While one runs,
 // or while a pipeline pass holds the machine (`outsideBusy`), ONE more is queued; anything beyond that is
@@ -37,7 +39,7 @@ public enum LiveAssistDecision: Equatable, Sendable {
 
 public enum LiveAssistPolicy {
     public static let englishOnly = "Live text is available for English meetings only."
-    public static let modelMissing = "Live text needs the Fast (Parakeet) transcription model, which is not on this Mac yet. Download it in Settings, Transcription; Distavo never downloads it during a recording."
+    public static let modelMissing = "Live text needs the Fast (Parakeet) transcription model (about \(LiveModelInstall.downloadMB) MB), which is not on this Mac yet. Press \u{201C}\(LiveModelInstall.buttonTitle)\u{201D} to get it; Distavo never downloads it by itself."
     public static let needsAppleSilicon = "Live text needs a Mac with Apple silicon."
 
     public static func decide(config: Config, isDayMode: Bool, hardwareSupported: Bool, modelPresent: Bool,
@@ -51,9 +53,10 @@ public enum LiveAssistPolicy {
         return .start(canPause: known == nil)
     }
 
-    /// Master switch off, or a day-mode take: live assist does not start and no probe is needed.
+    /// Master switch off, or a day-mode take without `live_assist.day_mode`: live assist does not start and no
+    /// probe is needed.
     public static func isOff(config: Config, isDayMode: Bool) -> Bool {
-        !config.liveAssist.enabled || isDayMode
+        !config.liveAssist.enabled || (isDayMode && !config.liveAssist.dayMode)
     }
 
     public static func isAuto(_ code: String) -> Bool {

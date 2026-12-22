@@ -28,7 +28,15 @@ final class QuickNotesModel: ObservableObject {
     @Published var draft = ""
     @Published var objectiveDraft = ""
     /// Who is in the meeting, typed while recording; pre-fills the participants question at stop.
-    @Published var people = "" { didSet { if people != oldValue { persist() } } }
+    @Published var people = "" {
+        didSet {
+            guard people != oldValue else { return }
+            if isActive, let startedAt { peopleAt = Int(Date().timeIntervalSince(startedAt)) }
+            persist()
+        }
+    }
+    /// When `people` was last edited, in seconds of this recording: a split sends the names to that part.
+    private var peopleAt: Int?
     @Published private(set) var isActive = false
     /// People from the people pages, offered in the panel (set by the capture controller).
     var peopleSuggestions: () -> [PeoplePages.Known] = { [] }
@@ -65,7 +73,8 @@ final class QuickNotesModel: ObservableObject {
     func begin(workDir: URL, base: String, startedAt: Date) {
         end()
         self.workDir = workDir; self.base = base; self.startedAt = startedAt
-        items = []; draft = ""; objectiveDraft = ""; people = ""; lastPeople = ""; isActive = true; heardPoints = []
+        items = []; draft = ""; objectiveDraft = ""; people = ""; peopleAt = nil; lastPeople = ""; isActive = true
+        heardPoints = []
     }
 
     /// An objective for this meeting: a must-include line, so the note says what the meeting did about it.
@@ -76,6 +85,17 @@ final class QuickNotesModel: ObservableObject {
         guard let line else { return }
         items.append(Item(offsetSeconds: line.offsetSeconds, text: line.text, flagged: line.flagged))
         persist()
+    }
+
+    /// Bumped to put the cursor in the People field ("People…" in the Live Assist panel).
+    @Published private(set) var peopleFocusRequests = 0
+    /// The last request the view acted on: a panel opened by the request acts on it when it appears.
+    var peopleFocusHandled = 0
+
+    func showPeople() {
+        guard isActive else { return }
+        peopleFocusRequests += 1
+        showPanel()
     }
 
     func addPerson(_ p: PeoplePages.Known) { people = PeoplePages.adding(p, to: people) }
@@ -136,8 +156,11 @@ final class QuickNotesModel: ObservableObject {
     private static let debounce: TimeInterval = 0.5
 
     private func snapshot() -> ScratchpadNotes {
-        ScratchpadNotes(lines: items.map { .init(offsetSeconds: $0.offsetSeconds, text: $0.text, flagged: $0.flagged) },
-                        people: people.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : people)
+        let named = !people.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var pad = ScratchpadNotes(lines: items.map { .init(offsetSeconds: $0.offsetSeconds, text: $0.text, flagged: $0.flagged) },
+                                  people: named ? people : nil)
+        pad.peopleAt = named ? peopleAt : nil
+        return pad
     }
 
     /// Schedule a debounced write; `flush()` (at `end()`) makes it final.
@@ -199,6 +222,13 @@ private final class QuickNotesPanel: NSPanel {
 
 private struct QuickNotesView: View {
     @ObservedObject var model: QuickNotesModel
+    @FocusState private var peopleFocused: Bool
+
+    private func focusPeopleIfAsked() {
+        guard model.peopleFocusRequests != model.peopleFocusHandled else { return }
+        model.peopleFocusHandled = model.peopleFocusRequests
+        DispatchQueue.main.async { peopleFocused = true }   // after the panel is key
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -209,6 +239,7 @@ private struct QuickNotesView: View {
             HStack {
                 TextField("People in this meeting, e.g. Anna (Acme) - buyer, Pere", text: $model.people)
                     .textFieldStyle(.roundedBorder)
+                    .focused($peopleFocused)
                     .help("Fills “Other participants” when you stop the recording; you can still edit it there")
                 if !model.known.isEmpty {
                     Menu("Add") {
@@ -260,5 +291,7 @@ private struct QuickNotesView: View {
         }
         .padding(12)
         .frame(minWidth: 340, minHeight: 300)
+        .onAppear { focusPeopleIfAsked() }
+        .onChange(of: model.peopleFocusRequests) { _, _ in focusPeopleIfAsked() }
     }
 }

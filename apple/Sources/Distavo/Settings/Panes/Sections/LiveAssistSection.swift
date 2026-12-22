@@ -13,9 +13,15 @@ struct LiveAssistSection: View {
     var body: some View {
         TourSection("Live assist", anchor: "live-assist") {
             Toggle("Live assist while recording", isOn: $model.draft.liveAssist.enabled)
-                .withHelp("While the built-in recorder runs, a Live Assist panel shows the call as text as it is spoken, and the helpers below. The live text is thrown away when the recording stops: the note still comes from the finished recording. Not during day mode.")
+                .withHelp("While the built-in recorder runs, a Live Assist panel shows the call as text as it is spoken, and the helpers below. The live text is thrown away when the recording stops: the note still comes from the finished recording.")
             SettingCaption("English meetings only for now. Everything stays on this Mac: live text uses the Fast (Parakeet) model, and Catch me up and Ask use your local Ollama server only.")
             if model.draft.liveAssist.enabled {
+                // The live model whatever the transcription engine or pinned model is (docs/live-assist.md).
+                if HardwareProbe.supportsEmbeddedTranscription { LiveModelInstallRow() }
+                #if EDITION_DIRECT
+                Toggle("Also during a day recording", isOn: $model.draft.liveAssist.dayMode)
+                    .withHelp("Keeps one panel and its text across the whole day, runs the live model only while the panel is open or a call is on, and starts a new recording and note when a call begins or ends.")
+                #endif
                 Toggle("Cue cards", isOn: $model.draft.liveAssist.cueCards)
                     .withHelp("Your own cards, one Markdown file each, come up in the panel when the other side says one of their trigger words. No model is involved.")
                 HStack {

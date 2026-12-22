@@ -11,7 +11,7 @@ struct RecordHotkeySection: View {
     @AppStorage(RecordHotkeyModel.errorKey) private var registrationError = ""
 
     var body: some View {
-        Section("Start / stop shortcut") {
+        TourSection("Start / stop shortcut", anchor: "start-stop-shortcut") {
             Toggle("Start and stop a recording with a keyboard shortcut",
                    isOn: $model.draft.recording.recordHotkeyEnabled)
                 .withHelp("Works from any app. The first press starts recording at once with no questions and shows a \"Recording started\" notification; the next press stops it, and the usual end-of-recording sheet asks who was there. It needs no extra permission.")

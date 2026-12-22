@@ -46,6 +46,7 @@
 //    between was not eligible (the owner spoke) or when more than `maxCarrySeconds` (10) passed;
 //  - only `.them` and `.unknown` text triggers (a card is for what the OTHER side raises); `includeMe`
 //    also lets the owner's own words trigger;
+//    In a room (`everySide`, LiveRoomMode.swift) a microphone line can be anybody, so it triggers too.
 //  - one increment reads at most its newest `maxCharactersPerFeed` (20 000) characters;
 //  - a card that was shown is not shown again for `cooldownSeconds` (default 300; 0 = it may come up again at
 //    once, then it moves to the front instead of appearing twice, and revised text that is fed twice can
@@ -341,16 +342,16 @@ public struct CueCardMatcher: Sendable {
     }
 
     @discardableResult
-    public mutating func feed(_ line: LiveTranscriptLine) -> CueCardUpdate {
-        feed(text: line.text, side: line.side, at: line.end)
+    public mutating func feed(_ line: LiveTranscriptLine, everySide: Bool = false) -> CueCardUpdate {
+        feed(text: line.text, side: line.side, at: line.end, everySide: everySide)
     }
 
     @discardableResult
-    public mutating func feed(text: String, side: LiveSide, at time: Double) -> CueCardUpdate {
+    public mutating func feed(text: String, side: LiveSide, at time: Double, everySide: Bool = false) -> CueCardUpdate {
         guard time.isFinite else { return CueCardUpdate(shown: shown, newlyShown: []) }
         let now = max(time, latest)
         latest = now
-        guard side != .me || includeMe else {
+        guard side != .me || includeMe || everySide else {
             tail = []
             return CueCardUpdate(shown: shown, newlyShown: [])
         }

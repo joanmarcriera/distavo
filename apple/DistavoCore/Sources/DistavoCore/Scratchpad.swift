@@ -47,6 +47,9 @@ public struct ScratchpadNotes: Codable, Equatable, Sendable {
     /// pre-fills the "Other participants" answer when the recording stops (or becomes it when the question is
     /// not asked); it is never put in the prompt from here. Absent = nothing typed; old sidecars decode to nil.
     public var people: String?
+    /// Seconds since the recording started when `people` was last edited; a split sends the names to the part
+    /// that time falls in. nil (older sidecars) = they stay with the first part.
+    public var peopleAt: Int?
 
     public init(lines: [Line] = [], people: String? = nil) {
         self.version = 1
@@ -135,6 +138,7 @@ public struct ScratchpadNotes: Codable, Equatable, Sendable {
         }
         var out = ScratchpadNotes(lines: kept.sorted { $0.0 < $1.0 }.map(\.1), people: cleanPeople)
         out.version = version
+        out.peopleAt = out.people == nil ? nil : peopleAt
         return out
     }
 

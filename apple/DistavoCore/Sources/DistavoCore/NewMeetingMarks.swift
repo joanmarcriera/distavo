@@ -153,6 +153,9 @@ public struct SplitPlan: Equatable, Sendable {
     /// meetings uncut in it (`keepingLast`).
     public var firstPartHolds: Int
 
+    /// Cuts given up because a part would have had no sound (day takes only, `withoutSilentParts`).
+    public var droppedSilent = 0
+
     /// `headings` that do not match the number of parts are replaced by the generated ones: a plan never
     /// indexes past its headings.
     public init(cuts: [Double], duration: Double, dropped: [Dropped] = [], headings: [String]? = nil,
@@ -164,6 +167,14 @@ public struct SplitPlan: Equatable, Sendable {
     }
 
     public var partCount: Int { cuts.count + 1 }
+
+    /// Each part's own stretch, seconds from the start of the recording.
+    public var ranges: [ClosedRange<Double>] {
+        (0..<partCount).map { i in
+            let from = partStart(i)
+            return from...max(from, i < cuts.count ? cuts[i] : duration)
+        }
+    }
 
     /// Where part `i` starts, seconds from the start of the recording.
     public func partStart(_ i: Int) -> Double { i == 0 ? 0 : cuts[i - 1] }
@@ -181,22 +192,33 @@ public struct SplitPlan: Equatable, Sendable {
         let k = max(0, min(k, cuts.count))
         if k == cuts.count { return self }
         let kept = Array(cuts.suffix(k))
-        return SplitPlan(cuts: kept, duration: duration, dropped: dropped,
-                         firstPartHolds: firstPartHolds + cuts.count - k)
+        var plan = SplitPlan(cuts: kept, duration: duration, dropped: dropped,
+                             firstPartHolds: firstPartHolds + cuts.count - k)
+        plan.droppedSilent = droppedSilent
+        return plan
     }
 
     /// Cuts `part` (a `.wav.part` held back at Stop) at every cut, last first. `secondParts[i]` receives the part
     /// that starts at `cuts[i]`; `part` ends up as the first. Stops at the first failure: `done` is how many cuts
     /// were made, counted from the last one (rule 6; every one of them is lossless on its own).
-    public func cutParts(part: URL, secondParts: [URL]) -> (done: Int, error: Error?) {
+    public func cutParts(part: URL, secondParts: [URL],
+                         steps: TwoMeetingsSplit.FileSteps = .init()) -> (done: Int, error: Error?) {
         guard secondParts.count == cuts.count else { return (0, PlanError.countMismatch) }
         var done = 0
         for i in stride(from: cuts.count - 1, through: 0, by: -1) {
-            do { try TwoMeetingsSplit.splitPart(part: part, cut: cut(at: i), secondPart: secondParts[i]) }
+            do { try TwoMeetingsSplit.splitPart(part: part, cut: cut(at: i), secondPart: secondParts[i], steps: steps) }
             catch { return (done, error) }
             done += 1
         }
         return (done, nil)
+    }
+
+    /// The part the typed people belong to: the one in which they were last edited (`ScratchpadNotes.peopleAt`),
+    /// else the first. Read before `route`, which moves them.
+    public func partForTypedPeople(workDir: URL, firstBase: String) -> Int {
+        guard let data = try? Data(contentsOf: ScratchpadNotes.url(workDir: workDir, base: firstBase)),
+              let at = (try? JSONDecoder().decode(ScratchpadNotes.self, from: data))?.peopleAt else { return 0 }
+        return cuts.filter { $0 < Double(at) }.count
     }
 
     /// Sends what was typed and marked during the recording to the part its time falls in, one cut at a time in
@@ -251,8 +273,13 @@ public struct SplitPlan: Equatable, Sendable {
 
     /// One log line, numbers only.
     public func logLine(marksSet: Int) -> String {
-        "\(marksSet) new-meeting mark\(marksSet == 1 ? "" : "s") set, \(cuts.count) used, \(dropped.count) dropped "
-            + "(a part would be under \(Int(NewMeetingMarks.minPartSeconds)) s), \(partCount) part\(partCount == 1 ? "" : "s")"
+        var why: [String] = []
+        if !dropped.isEmpty || droppedSilent == 0 {
+            why.append("\(dropped.count) dropped (a part would be under \(Int(NewMeetingMarks.minPartSeconds)) s)")
+        }
+        if droppedSilent > 0 { why.append("\(droppedSilent) dropped (a part would have no sound)") }
+        return "\(marksSet) new-meeting mark\(marksSet == 1 ? "" : "s") set, \(cuts.count) used, "
+            + "\(why.joined(separator: ", ")), \(partCount) part\(partCount == 1 ? "" : "s")"
     }
 
     public static func noticeTitle(parts: Int) -> String {

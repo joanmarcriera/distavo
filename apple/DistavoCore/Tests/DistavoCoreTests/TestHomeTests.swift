@@ -12,6 +12,7 @@ final class TestHomeTests: XCTestCase {
         XCTAssertEqual(Config.resolvePath("/tmp/x").path, "/tmp/x")
         XCTAssertEqual(Config.resolvePath("notes").path, home + "/Documents/Distavo/notes")
         XCTAssertTrue(Config.defaultConfigURL.path.hasPrefix(home + "/Library/Application Support/Distavo/"))
-        XCTAssertTrue(ActivityLog.defaultURL.path.hasPrefix(home + "/Library/Logs/Distavo/"))
+        // The app's log hangs from the home; a test run's own default never does (ActivityLogDefaultURLTests).
+        XCTAssertTrue(ActivityLog.defaultURL(underTests: false).path.hasPrefix(home + "/Library/Logs/Distavo/"))
     }
 }

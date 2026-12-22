@@ -24,6 +24,9 @@
 //    not answer it. Echo lines are not in the input, so an echo of the question through the microphone is no answer.
 //  - EXPIRY: more than `expirySeconds` (120) after the question STARTED, it is dropped. A clock before the question
 //    does not expire it. A non-finite `now` means the end of the log.
+//  - ONE ROOM (`roomSince` = where the current room stretch began, LiveRoomMode.swift): nobody can be told apart, so
+//    any final line of any side can ask, only lines since `roomSince` are looked at, the label says "Asked:", and
+//    "answered" is ONE later line of `answerWords` words or more that is not itself a question.
 //  - COST: the lines are sorted, so only the last two minutes are found by a binary search and looked at, never the
 //    whole call (`recent`).
 
@@ -37,9 +40,11 @@ public struct LiveOpenQuestion: Equatable, Sendable {
     /// Start of the line that carries the question (seconds from the start of the recording).
     public var start: Double
     public var text: String
+    /// False in a room: who asked is not known.
+    public var fromThem: Bool = true
 
     /// "[mm:ss] They asked: …", as the panel prints it (the panel draws it with `Text(verbatim:)`).
-    public var label: String { "[\(LiveTime.label(start))] They asked: \(text)" }
+    public var label: String { "[\(LiveTime.label(start))] \(fromThem ? "They asked" : "Asked"): \(text)" }
 
     /// The lines that start no earlier than `from`, found by binary search (`lines` sorted by start).
     static func recent(_ lines: [LiveTranscriptLine], from: Double) -> ArraySlice<LiveTranscriptLine> {
@@ -52,7 +57,8 @@ public struct LiveOpenQuestion: Equatable, Sendable {
     }
 
     public static func current(lines: [LiveTranscriptLine], now: Double,
-                               isTentative: (LiveTranscriptLine) -> Bool = { _ in false }) -> LiveOpenQuestion? {
+                               isTentative: (LiveTranscriptLine) -> Bool = { _ in false },
+                               roomSince: Double? = nil) -> LiveOpenQuestion? {
         guard let last = lines.last else { return nil }
         let clock: Double
         if now.isFinite { clock = now } else {
@@ -60,7 +66,9 @@ public struct LiveOpenQuestion: Equatable, Sendable {
             guard tailEnd.isFinite else { return nil }
             clock = tailEnd
         }
-        let window = recent(lines, from: clock - expirySeconds).filter { $0.start.isFinite && !isTentative($0) }
+        let from = max(clock - expirySeconds, roomSince ?? -.infinity)
+        let window = recent(lines, from: from).filter { $0.start.isFinite && !isTentative($0) }
+        if roomSince != nil { return inRoom(window) }
         guard let asked = window.last(where: { $0.side == .them && QuestionsAsked.endsWithQuestion($0.text) }) else { return nil }
         let askedEnd = asked.end.isFinite ? max(asked.end, asked.start) : asked.start
         let mine = window.filter { $0.side == .me && ($0.end.isFinite ? max($0.end, $0.start) : $0.start) > askedEnd - answerOverlapSeconds }
@@ -68,5 +76,13 @@ public struct LiveOpenQuestion: Equatable, Sendable {
         guard mine < answerWords else { return nil }
         guard let text = QuestionsAsked.questionSentences(in: asked.text).last else { return nil }
         return LiveOpenQuestion(start: asked.start, text: QuestionsAsked.quote(text))
+    }
+
+    private static func inRoom(_ window: [LiveTranscriptLine]) -> LiveOpenQuestion? {
+        guard let i = window.lastIndex(where: { QuestionsAsked.endsWithQuestion($0.text) }),
+              let text = QuestionsAsked.questionSentences(in: window[i].text).last,
+              !window[(i + 1)...].contains(where: { ConversationTurns.wordCount($0.text) >= answerWords })
+        else { return nil }
+        return LiveOpenQuestion(start: window[i].start, text: QuestionsAsked.quote(text), fromThem: false)
     }
 }

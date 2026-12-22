@@ -117,6 +117,11 @@ public struct DaySession: Codable, Equatable, Sendable {
     public var kept: Bool?
     /// The line the note carries when the session was kept without knowing the owner was in it.
     public var keptNote: String?
+    /// When this recording started, for a take that was cut at new-meeting marks (`DaySessionParts`); nil otherwise.
+    public var started: Date?
+    /// Why the take this recording was cut from must not be deleted (`DayModeVoiceCheck.Reason`); the voices are
+    /// still judged, only deletion is ruled out. nil for a take that was not cut or had nothing to protect it.
+    public var takeProtection: String?
 
     public init(take: Int, dayStarted: Date, kept: Bool? = nil, keptNote: String? = nil) {
         self.version = Self.currentVersion; self.take = take; self.dayStarted = dayStarted
@@ -150,6 +155,39 @@ public struct DaySession: Codable, Equatable, Sendable {
 
     public static func remove(workDir: URL, base: String) {
         try? FileManager.default.removeItem(at: url(workDir: workDir, base: base))
+    }
+}
+
+/// A day take cut at its new-meeting marks (`live_assist.day_mode`): every part is a day session of its own, so the
+/// voice check, the protections and the too-short rule apply to each. The later parts get their `.day.json` BEFORE
+/// the cut, so none can reach the pipeline, or be recovered at a later launch, without it.
+public enum DaySessionParts {
+    /// Copies the day session of `takeBase` (which stays the first part, started at `takeStarted`) to each later
+    /// part with its own start. False, and nothing written, when the take was no day session.
+    ///
+    /// Whatever protected the whole take protects every part of it: when the owner typed Quick Notes or marked a
+    /// key moment in it, or it is long enough to be transcribed in parts, no part can be deleted
+    /// (`takeProtection`). `takeSeconds` is the whole take's length.
+    @discardableResult
+    public static func write(workDir: URL, takeBase: String, partBases: [String], starts: [Date],
+                             takeStarted: Date, takeSeconds: Double) throws -> Bool {
+        guard var session = DaySession.load(workDir: workDir, base: takeBase) else { return false }
+        session.takeProtection = DayModeVoiceCheck.protection(
+            ownerNotes: DayModeVoiceCheck.ownerTouched(workDir: workDir, base: takeBase),
+            transcribedInParts: takeSeconds > LongRecording.thresholdSeconds, channelLabelled: false)?.rawValue
+        session.started = takeStarted
+        try session.save(workDir: workDir, base: takeBase)
+        for (base, start) in zip(partBases, starts) {
+            var part = session
+            part.started = start
+            try part.save(workDir: workDir, base: base)
+        }
+        return true
+    }
+
+    /// The parts that were never cut.
+    public static func remove(workDir: URL, bases: [String]) {
+        for base in bases { DaySession.remove(workDir: workDir, base: base) }
     }
 }
 

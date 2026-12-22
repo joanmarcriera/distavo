@@ -887,3 +887,57 @@ on a real Mac:
 - [ ] A library with no note that has a transcript (or no notes): Show Me opens the Notes window instead, and the tour moves beside it.
 - [ ] A transcript with unsaved edits is open: Show Me brings it forward and shows no line (the edits are never replaced).
 - [ ] App Store and Setapp builds: the same step, caption and behaviour (the transcript window is in every edition).
+
+## Live Assist in day mode
+
+None of this has run with a real microphone, call or screen share. Set up: Settings, Recording: day mode allowed,
+Live assist on, "Also during a day recording" on.
+
+1. Start a day recording. "Live Assist..." is in the menu. Open it: text appears for what you say.
+2. Join a real call (Teams, Zoom, Meet) with the panel closed, after half a minute without one: the log has
+   "new-meeting mark from the call app (start)"; open the panel: a divider, then the call's text.
+3. Hang up and keep working: about a minute later the log has the "(end)" mark. A short drop and rejoin (under
+   60 s) makes no mark.
+4. Mark "New Meeting" from the panel between two meetings. After the take ends (4 quiet minutes) there is one
+   recording and one note per meeting, no question and no notification, and no recording that is only silence.
+5. Catch me up and Ask answer only about what was said since the last divider.
+6. Press People... : Quick Notes opens with the cursor in the people field. Type a name during the second meeting
+   of a take, stop: the name is on the second meeting's note, not on the first recording.
+7. Share the screen with the panel open: the panel is visible to others (on purpose), Quick Notes is not.
+8. A whole day (8 h): the text stays readable, memory of Distavo stays flat, the Mac does not run hot when the
+   panel is closed and no call is on, and the recordings add up to the day.
+9. Switch "Also during a day recording" off during a day: the panel closes and nothing more is marked.
+10. With calendar access on, two events in one take with a mark between them: each recording has its own event's
+    title and attendees; a recording with no event keeps its "Meeting ..." name.
+11. With "delete without my voice" on, mark a key moment in a take that is then cut in two: both recordings stay.
+
+### Switching it on from the menu (2026-12-22)
+
+Run only with the recorder reading a file (`DISTAVO_TEST_LIVE_STEPS`); never with a real microphone or call.
+
+1. Everything off, start a day recording, choose "Live Assist..." from the menu: the panel opens, "Live text starts
+   now.", text follows; the recording is not restarted; Settings shows both switches on.
+2. Join a call after that: the "(start)" mark appears. A call already going on at the click makes no "(start)" mark.
+3. The same in an ordinary recording: only the master switch goes on, and the times count from the recording's start.
+4. With Settings open while clicking: both toggles flip in the window, and Save or close keeps them.
+5. Untick "Live assist while recording" and Save during a recording: the panel closes, the recording goes on; tick
+   and Save: it comes back.
+6. With a meeting language pinned to Catalan, everything off: the click shows the English-only line and Settings
+   still shows the switches off.
+
+## Install the Live Speech Model
+
+Never run with the real network download. On a Mac (or a test home with `DISTAVO_TEST_MODELS_DIR` set to an empty
+folder) without the model, with live assist on.
+
+1. Settings, Recording, Live assist shows "The live speech model is not on this Mac (about 460 MB)." and the
+   button, also with a WhisperX server or a pinned Whisper model selected.
+2. Press it: the percentage goes up, then "Preparing the live speech model...", then "Installed". The panel and
+   Settings show the same progress.
+3. Cancel during the download: the row is back to the button; `models/parakeet-installing` is gone; press again,
+   it downloads and installs.
+4. Wi-Fi off: the row says there is no network; nothing is left behind; the button is there again.
+5. Press it during a real call: the recording is unaffected (no gap in the file), and live text appears without
+   restarting, with times counted from the start of the recording.
+6. Press it while a note is being transcribed: "Waiting for the current transcription to finish..." until it ends.
+7. Day recording: install from the panel; text appears, and the next take keeps it.

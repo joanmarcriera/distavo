@@ -8,7 +8,7 @@ import Foundation
 /// Adding a pane: add a case here (title, symbol, keywords), add its view under
 /// `Settings/Panes/`, and add one `case` to `SettingsView.detail`.
 public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
-    case general, recording, transcription, notes, summaries, connections, updates, about
+    case general, features, recording, transcription, notes, summaries, connections, updates, about
 
     public var id: String { rawValue }
 
@@ -16,6 +16,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .general: return "General"
+        case .features: return "Features"
         case .recording: return "Recording"
         case .transcription: return "Transcription"
         case .notes: return "Notes"
@@ -30,6 +31,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     public var symbolName: String {
         switch self {
         case .general: return "gearshape"
+        case .features: return "checklist"
         case .recording: return "record.circle"
         case .transcription: return "waveform"
         case .notes: return "note.text"
@@ -46,6 +48,10 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general:
             return ["folder", "watch", "interval", "notes folder", "work folder", "login", "startup", "getting started"]
+        case .features:
+            // The overview of every optional feature (`FeatureCatalog`); a feature's own words are found through its entry.
+            return ["overview", "features", "optional", "options", "what is on", "what's on", "enabled", "switch", "switches",
+                    "new install", "differs", "changed", "everything", "list", "all settings"]
         case .recording:
             return ["record", "silence", "stop", "limit", "hours", "length", "short", "shrink", "compact", "speakers", "when done",
                     "open note", "open transcript", "retry", "bigger", "meeting detection", "detect", "call",

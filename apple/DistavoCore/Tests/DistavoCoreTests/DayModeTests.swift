@@ -210,7 +210,7 @@ final class DayModeTests: XCTestCase {
         ], "language": "en"]
     }
 
-    private struct Env {
+    fileprivate struct Env {
         var cfg: Config
         var input: URL
         var deps: PipelineDeps
@@ -815,5 +815,58 @@ private extension DayModeVoiceCheck {
     /// One sample per speaker, as most cases here need.
     static func verdict(ownerSamples: [[Float]], talkSeconds: [String: Double], single: [String: [Float]]) -> Verdict {
         verdict(ownerSamples: ownerSamples, talkSeconds: talkSeconds, embeddings: single.mapValues { [$0] })
+    }
+}
+
+// MARK: - A day take cut into parts
+
+extension DayModeTests {
+    /// The later part "demo" of a cut take "whole", judged with the owner absent and deleting on.
+    private func laterPart(takeSeconds: Double, marked: Bool = false, typed: Bool = false,
+                           heard: [String: [Float]]? = nil, result: [String: Any]? = nil) async throws -> (ProcessResult, Env) {
+        var e = try env(daySession: false, result: result)
+        try DaySession(take: 1, dayStarted: t0).save(workDir: e.work, base: "whole")
+        if marked {
+            var marks = RecordingBookmarks(source: "whole.wav")
+            marks.marks = [.init(offsetSeconds: 30)]
+            try marks.save(workDir: e.work, base: "whole")
+        }
+        if typed { try ScratchpadNotes(people: "Anna Example").save(workDir: e.work, base: "whole") }
+        try DaySessionParts.write(workDir: e.work, takeBase: "whole", partBases: ["demo"], starts: [t0],
+                                  takeStarted: t0, takeSeconds: takeSeconds)
+        e.deps.voiceEmbeddings = voices(heard ?? ["SPEAKER_00": v(3), "SPEAKER_01": v(4)])
+        return (await run(e), e)
+    }
+
+    func testNoPartOfATakeTheOwnerTouchedIsDeleted() async throws {
+        for (seconds, marked, typed) in [(1_500.0, true, false), (1_500, false, true), (95 * 60.0, false, false)] {
+            let (r, e) = try await laterPart(takeSeconds: seconds, marked: marked, typed: typed)
+            XCTAssertNil(r.dayModeDeleted, "\(seconds) \(marked) \(typed)")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: e.input.path), "\(seconds) \(marked) \(typed)")
+            XCTAssertNotNil(DaySession.load(workDir: e.work, base: "whole")?.takeProtection, "the first part too")
+        }
+    }
+
+    func testAProtectedPartWithTheOwnerInItIsAnOrdinaryNote() async throws {
+        let (r, _) = try await laterPart(takeSeconds: 1_500, marked: true,
+                                         heard: ["SPEAKER_00": v(3), "SPEAKER_01": v(1, tilt: 0.2)])
+        XCTAssertEqual(r.status, .done, r.message)
+        let note = try String(contentsOf: try XCTUnwrap(r.notePath), encoding: .utf8)
+        XCTAssertFalse(note.contains("Day mode"), note)
+    }
+
+    func testAProtectedPartWithNoWordsIsSetAsideNotFailed() async throws {
+        let (r, e) = try await laterPart(takeSeconds: 1_500, marked: true, heard: [:],
+                                         result: ["segments": [[String: Any]](), "language": "en"])
+        XCTAssertNotEqual(r.status, .failed, r.message)
+        XCTAssertTrue(r.dayModeNoWords)
+        XCTAssertNil(r.dayModeDeleted)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: e.input.path))
+    }
+
+    func testAPartOfAnUntouchedTakeIsStillJudged() async throws {
+        let (r, e) = try await laterPart(takeSeconds: 1_500)
+        XCTAssertNotNil(r.dayModeDeleted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: e.input.path))
     }
 }

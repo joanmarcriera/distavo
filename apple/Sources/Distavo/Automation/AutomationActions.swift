@@ -237,9 +237,52 @@ final class AutomationAppDelegate: NSObject, NSApplicationDelegate {
                 if wanted.contains("setup") { controller.showSetup(firstRun: ProcessInfo.processInfo.environment["DISTAVO_TEST_SETUP_FIRSTRUN"] == "1") }
                 // `live`: the Live Assist panel; with DISTAVO_TEST_LIVE_AUDIO=<wav> it is fed from that file (DEBUG only).
                 if wanted.contains("live") { controller.capture.liveAssist.openForTest() }
+                // DISTAVO_TEST_LIVE_STEPS="20:menu,45:off,60:on" (with `record` or `day`): at those seconds, click the
+                // menu's "Live Assist…", or save Settings with the master switch off / on (docs/live-assist.md).
+                let liveSteps = ProcessInfo.processInfo.environment["DISTAVO_TEST_LIVE_STEPS"] ?? ""
+                if TestTape.shared != nil, !liveSteps.isEmpty { Self.runLiveSteps(liveSteps, on: controller) }
+                // `record`: an ordinary recording from DISTAVO_TEST_CAPTURE_AUDIO (`TestTape`; never without it, so
+                // never from a real microphone); DISTAVO_TEST_STOP_AFTER=<seconds> presses Stop.
+                if wanted.contains("record"), TestTape.shared != nil {
+                    controller.capture.toggle()
+                    if let after = ProcessInfo.processInfo.environment["DISTAVO_TEST_STOP_AFTER"].flatMap(Double.init) {
+                        try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                        controller.capture.toggle()
+                    }
+                }
+                #if EDITION_DIRECT
+                // `day`: a day recording from DISTAVO_TEST_CAPTURE_AUDIO (`TestTape`; never without it, so never
+                // from a real microphone) with Live Assist open; DISTAVO_TEST_STOP_AFTER=<seconds> presses Stop.
+                if wanted.contains("day"), TestTape.shared != nil {
+                    controller.capture.startDay(.untilStopped)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if liveSteps.isEmpty { controller.capture.liveAssist.showPanel() }
+                    if let after = ProcessInfo.processInfo.environment["DISTAVO_TEST_STOP_AFTER"].flatMap(Double.init) {
+                        try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                        controller.capture.toggle()
+                    }
+                }
+                #endif
                 #if !EDITION_APPSTORE
                 if wanted.contains("voices") { controller.showVoices() }
                 #endif
+            }
+        }
+    }
+
+    /// The test home's scripted Live Assist actions (`DISTAVO_TEST_LIVE_STEPS`).
+    @MainActor
+    private static func runLiveSteps(_ steps: String, on controller: WatcherController) {
+        for step in steps.split(separator: ",") {
+            let part = step.split(separator: ":").map(String.init)
+            guard part.count == 2, let after = Double(part[0]) else { continue }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                controller.log("Test step: live assist \(part[1])")
+                if part[1] == "menu" { controller.capture.showLiveAssist(); return }
+                var config = controller.config
+                config.liveAssist.enabled = part[1] == "on"
+                controller.applyConfig(config)
             }
         }
     }

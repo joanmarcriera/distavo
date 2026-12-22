@@ -17,10 +17,26 @@ public final class ActivityLog {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     }
 
+    /// The owner's log. A unit-test process never gets it: `StereoBalancer.balance` and
+    /// `TrailingSilence.trim` default to `ActivityLog()`, and every test run that reached them appended
+    /// lines to the real log (found 2026-12-22: lines stamped in the test process's time zone, an hour
+    /// off, between the app's own). Under XCTest the default is a file in the temporary folder.
     public static var defaultURL: URL {
-        Config.homeDir
-            .appendingPathComponent("Library/Logs/Distavo/distavo.log")
+        defaultURL(underTests: isUnitTestProcess)
     }
+
+    static func defaultURL(underTests: Bool) -> URL {
+        if underTests {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("DistavoTests-\(ProcessInfo.processInfo.processIdentifier)/distavo.log")
+        }
+        return Config.homeDir.appendingPathComponent("Library/Logs/Distavo/distavo.log")
+    }
+
+    /// True inside an XCTest run (`swift test` or Xcode). The app never loads XCTest.
+    static let isUnitTestProcess: Bool =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
 
     /// Format a single line without writing it (testable).
     public func line(_ message: String, at date: Date = Date()) -> String {

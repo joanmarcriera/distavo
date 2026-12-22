@@ -17,32 +17,41 @@ enum CalendarRecordingStep {
     }
 
     /// The event overlapping `[start, now]`, or nil when nothing qualifies or the
-    /// store does not answer within `timeout` seconds (a slow Exchange/CalDAV
-    /// account must never hang Stop: the recording then keeps its name). The
-    /// EventKit call runs off the main thread.
+    /// store does not answer within `timeout` seconds.
     static func lookup(start: Date, config: Config, timeout: TimeInterval = 3,
                        provider: CalendarEventProviding = EventKitCalendarProvider.shared) async -> CalendarMatch? {
-        guard wantsLookup(config: config, provider: provider) else { return nil }
         let end = Date()
-        let calendars = config.calendar.calendars, owner = config.noteOwner
-        return await withCheckedContinuation { (cont: CheckedContinuation<CalendarMatch?, Never>) in
+        let found = await candidates(start: start, config: config, timeout: timeout, provider: provider)
+        return match(start: start, end: end, candidates: found, config: config)
+    }
+
+    /// The events around `[start, now]`; none when the store does not answer within `timeout` seconds (a slow
+    /// Exchange/CalDAV account must never hang Stop: the recording then keeps its name). The EventKit call runs off
+    /// the main thread.
+    static func candidates(start: Date, config: Config, timeout: TimeInterval = 3,
+                           provider: CalendarEventProviding = EventKitCalendarProvider.shared) async -> [CalendarCandidate] {
+        guard wantsLookup(config: config, provider: provider) else { return [] }
+        let end = Date()
+        return await withCheckedContinuation { (cont: CheckedContinuation<[CalendarCandidate], Never>) in
             let once = Once(cont)
             DispatchQueue.global(qos: .userInitiated).async {
-                once.resume(CalendarMatcher.best(
-                    recordingStart: start, recordingEnd: end,
-                    candidates: provider.candidates(from: start, to: end),
-                    calendarIDs: calendars, ownerName: owner))
+                once.resume(provider.candidates(from: start, to: end))
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.resume(nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.resume([]) }
         }
+    }
+
+    static func match(start: Date, end: Date, candidates: [CalendarCandidate], config: Config) -> CalendarMatch? {
+        CalendarMatcher.best(recordingStart: start, recordingEnd: end, candidates: candidates,
+                             calendarIDs: config.calendar.calendars, ownerName: config.noteOwner)
     }
 
     /// Resumes a continuation exactly once, whichever of lookup / timeout comes first.
     private final class Once: @unchecked Sendable {
         private let lock = NSLock()
-        private var cont: CheckedContinuation<CalendarMatch?, Never>?
-        init(_ cont: CheckedContinuation<CalendarMatch?, Never>) { self.cont = cont }
-        func resume(_ value: CalendarMatch?) {
+        private var cont: CheckedContinuation<[CalendarCandidate], Never>?
+        init(_ cont: CheckedContinuation<[CalendarCandidate], Never>) { self.cont = cont }
+        func resume(_ value: [CalendarCandidate]) {
             lock.lock(); let c = cont; cont = nil; lock.unlock()
             c?.resume(returning: value)
         }

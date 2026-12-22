@@ -16,6 +16,15 @@ import DistavoCore
 final class LiveAssistPanelController {
     private var panel: NSPanel?
 
+    #if EDITION_DIRECT
+    static let minHeight: CGFloat = 492   // the button row
+    #else
+    static let minHeight: CGFloat = 460
+    #endif
+
+    /// On screen: what keeps the live model loaded in a day recording.
+    var isOpen: Bool { panel?.isVisible ?? false }
+
     func show(model: LiveAssistModel) {
         if let panel { panel.orderFront(nil); return }
         let panel = LiveAssistNSPanel(
@@ -30,8 +39,8 @@ final class LiveAssistPanelController {
         panel.contentViewController = NSHostingController(rootView: LiveAssistView(model: model))
         // The hosting controller shrinks the window to the view's minimum size, which cut the status line and the
         // Ask field off (seen on the first launch check, 4 Dec 2026): give it its size back.
-        panel.contentMinSize = NSSize(width: 340, height: 460)
-        panel.setContentSize(NSSize(width: 420, height: 560))
+        panel.contentMinSize = NSSize(width: 340, height: Self.minHeight)
+        panel.setContentSize(NSSize(width: 420, height: Self.minHeight + 100))
         panel.setFrameAutosaveName("LiveAssistPanel")
         if !panel.setFrameUsingName("LiveAssistPanel") { panel.center() }
         panel.orderFront(nil)
@@ -59,9 +68,13 @@ private struct LiveAssistView: View {
                 Text(verbatim: notice).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.needsModel { LiveModelInstallRow(saysMissing: false) }
             if let status = model.status {
                 Text(verbatim: status).font(.caption).foregroundStyle(.secondary)
             }
+            #if EDITION_DIRECT
+            actions
+            #endif
             if model.canPause && model.isLive {
                 Toggle("Pause live text", isOn: $model.paused)
                     .help("For a meeting that is not in English: live text is English only for now. The recording goes on.")
@@ -81,8 +94,30 @@ private struct LiveAssistView: View {
             }
         }
         .padding(12)
-        .frame(minWidth: 340, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 340, maxWidth: .infinity, minHeight: LiveAssistPanelController.minHeight,
+               maxHeight: .infinity, alignment: .topLeading)
     }
+
+    #if EDITION_DIRECT
+    /// The menu's actions, within reach during the call. People opens Quick Notes (which screen sharing does not
+    /// show) on its people field: nothing about who is in the meeting is typed or shown in this panel.
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button { model.onKeyMoment?() } label: { Label("Key Moment", systemImage: "bookmark") }
+                .help("Mark this moment; the note lists it")
+                .accessibilityLabel("Mark a key moment")
+            if model.offersNewMeeting {
+                Button { model.onNewMeeting?() } label: { Label("New Meeting", systemImage: "rectangle.split.2x1") }
+                    .help("A new meeting begins now: it gets its own recording and note")
+                    .accessibilityLabel("Mark a new meeting")
+            }
+            Button { model.onPeople?() } label: { Label("People\u{2026}", systemImage: "person.2") }
+                .help("Type who is in the meeting, in Quick Notes")
+                .accessibilityLabel("Type who is in this meeting")
+        }
+        .disabled(!model.recording)
+    }
+    #endif
 
     /// The other side's last question, until it is answered, replaced or two minutes old. Plain text only; there is
     /// no "answer" button: the panel never writes anything for the owner.
@@ -146,17 +181,13 @@ private struct LiveAssistView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(model.lines) { line in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(verbatim: line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            // Two fixed colours from the transcript palette: "me" and the other side. The word stays
-                            // as text; there is no live matching of individual people.
-                            Text(verbatim: line.who).font(.caption.bold())
-                                .foregroundStyle(Self.whoColour(line.who))
-                            Text(verbatim: line.text)
-                                .foregroundStyle(line.tentative ? Color.secondary : Color.primary)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                    if (model.dayScope || model.startedLate) && model.rows.isEmpty && model.notice == nil {
+                        Text("Live text starts now.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(model.rows) { row in
+                        switch row {
+                        case .line(let line): transcriptLine(line)
+                        case .divider(_, let label): meetingDivider(label)
                         }
                     }
                     // Follow the newest line only while this bottom row is on screen: a scroll up stops it.
@@ -166,11 +197,37 @@ private struct LiveAssistView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 120)
-            .onChange(of: model.lines) { _, _ in
+            .frame(minHeight: model.needsModel ? 40 : 120)   // room for the install row at the smallest size
+            .onChange(of: model.rows) { _, _ in
                 if followTail { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
+    }
+
+    private func transcriptLine(_ line: LiveAssistModel.Line) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            // Two fixed colours from the transcript palette: "me" and the other side. The word stays as text; there
+            // is no live matching of individual people. No word and no colour in one room (`LiveRoomMode`).
+            if !line.who.isEmpty {
+                Text(verbatim: line.who).font(.caption.bold())
+                    .foregroundStyle(Self.whoColour(line.who))
+            }
+            Text(verbatim: line.text)
+                .foregroundStyle(line.tentative ? Color.secondary : Color.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func meetingDivider(_ label: String) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack { Divider() }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
     private var catchUp: some View {

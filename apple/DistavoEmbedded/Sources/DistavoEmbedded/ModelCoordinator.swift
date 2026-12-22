@@ -115,6 +115,8 @@ public actor ModelCoordinator {
     public func prefetch(ids: [String], includeDetector: Bool,
                          download: @Sendable (EmbeddedModel?) async throws -> Void) async throws -> PrefetchOutcome {
         try await withExclusiveAccess {
+            // A task cancelled while it waited for its turn downloads nothing.
+            try Task.checkCancellation()
             // Checked before the detector too — a cancel requested while queued
             // behind another operation must stop the whole prefetch, not just
             // the catalog-model loop.

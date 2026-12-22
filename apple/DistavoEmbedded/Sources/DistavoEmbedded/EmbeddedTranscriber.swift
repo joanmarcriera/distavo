@@ -49,7 +49,8 @@ public enum EmbeddedTranscriberError: LocalizedError {
 /// models" in Settings deletes it and nothing else remains anywhere.
 public enum EmbeddedModelStore {
     public static var modelsDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let test = TestTape.modelsDirectory { return test }   // DEBUG + test home only
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Distavo/models", isDirectory: true)
     }
 

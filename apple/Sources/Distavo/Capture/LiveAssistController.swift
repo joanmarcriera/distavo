@@ -6,9 +6,16 @@ import DistavoEmbedded
 
 /// Live assist during a recording (docs/live-assist.md): live text, cue cards, Catch me up and Ask.
 ///
-/// One session per recording, started by `MeetingCaptureController` right after the recorder runs (`begin`) and
-/// ended by EVERY stop path (`end`): stop, stop-and-delete, quit, the silence / length / call-end stops, the
-/// day-mode take ends, and the capture-lost stop all go through `stop(reason:)` or `discard()` there.
+/// One session per recording, started by `MeetingCaptureController` right after the recorder runs (`begin`), or
+/// while it already runs (`beginDuringRecording`: the menu's "Live Assist…", a Settings save; `LiveAssistSwitch`),
+/// and ended by EVERY stop path (`end`): stop, stop-and-delete, quit, the silence / length / call-end stops and the
+/// capture-lost stop all go through `stop(reason:)` or `discard()` there.
+///
+/// Day mode with `live_assist.day_mode` (spec 2026-12-22): ONE session for the whole day. The panel, the text, the
+/// dividers, Catch me up and Ask, the cue-card cooldowns and the coach belong to the session; the audio side (ring,
+/// resampler, transcriber) is an `Attachment` that comes and goes: with the call and the panel (`DayLiveActivity`,
+/// `dayTick`) and with every take (`detachTake`, then `begin` with the next recorder). A take end never ends the
+/// session; `endDay` and every `end` do.
 ///
 /// Audio path (docs/live-transcript-spike.md, "Where the tap goes"): `MeetingRecorder.writeMixed` copies each
 /// mixed buffer into a `LiveAudioRing` (the producer never waits and never allocates; a full or busy ring drops
@@ -18,9 +25,10 @@ import DistavoEmbedded
 /// recording's clock.
 ///
 /// Rules kept here:
-///  - The decision is `LiveAssistPolicy.decide` (pure, in DistavoCore). Day-mode takes never start live assist.
-///    A missing Fast (Parakeet) model or a non-English meeting opens the panel with the reason; nothing is
-///    downloaded from here.
+///  - The decision is `LiveAssistPolicy.decide` (pure, in DistavoCore). Day-mode takes start live assist only with
+///    `live_assist.day_mode`, and then never open the panel by themselves. A missing Fast (Parakeet) model or a non-English meeting opens the panel with the reason; nothing is
+///    downloaded from here on its own. For the missing model the panel has an install button (`LiveModelInstaller`);
+///    when the model lands, the recording that runs gets live text without a restart (`modelInstalled`).
 ///  - A failure in live assist never stops or disturbs the recording: it is caught, logged as ONE line without
 ///    any transcript text, and shown in the panel.
 ///  - Live text lives in memory only and is thrown away at stop (the transcriber is cancelled, never finished: no
@@ -29,6 +37,9 @@ import DistavoEmbedded
 ///    timeout); one request runs and at most one waits (`LiveRequestGate`), also while a pipeline pass runs.
 ///  - The recording notice (`RecordingNotice`) is put on the clipboard at start when switched on, not for
 ///    day-mode takes.
+///  - "One room" (`LiveRoomMode`, in the feed): until the system side carried speech, and again after 5 minutes
+///    without it, nothing is named "me" or "them": the lines, the talk balance (one quiet line instead), the open
+///    question and cue cards (every line), Catch me up and Ask. Not an option.
 ///  - The live coach (`open_question`, `talk_balance`, `points_to_cover`) is three pure readings of the feed's FINAL,
 ///    de-echoed lines (`LiveAssistFeed.finalLines`), recomputed on every update and once a second (so an expiry or a
 ///    running monologue moves in a silent stretch). No model, no request, nothing written to disk or to the log;
@@ -49,21 +60,48 @@ final class LiveAssistController {
 
     private enum LiveRequest { case catchUp, ask(String) }
 
+    /// The audio side of a session: one recorder, one ring, one loaded model.
+    private final class Attachment {
+        let id = UUID()
+        let pipe: LiveAudioPipe
+        /// What this transcriber's times (from zero) are shifted by; 0 outside day mode.
+        let offset: Double
+        var transcriber: LiveTranscriber?
+        var updates: Task<Void, Never>?
+        let stopFlag = LiveFlag()
+        init(pipe: LiveAudioPipe, offset: Double) { self.pipe = pipe; self.offset = offset }
+        var seconds: Double { offset + pipe.seconds }
+    }
+
     private final class Session {
         let id = UUID()
-        let config: Config
+        var config: Config   // refreshed at each day take
         weak var recorder: AnyObject?
-        var pipe: LiveAudioPipe?
-        var transcriber: LiveTranscriber?
+        var attachment: Attachment?
+        /// Non-nil = the session of a day recording.
+        var day: LiveDayTimeline?
+        var activity = DayLiveActivity()
+        /// Cue cards read and the model route checked (once, when live assist first becomes active).
+        var prepared = false
+        /// The model could not start: not tried again until the panel is closed and no call is on.
+        var held = false
+        /// Blocked because the live model is not on this Mac: an install retries (`modelInstalled`).
+        var blockedOnModel = false
+        /// When an ordinary take began: a late start's live times count from here.
+        let startedAt: TimeInterval
         var feed = LiveAssistFeed()
         var matcher: CueCardMatcher?
         var points = PointsTracker(points: [])
         var balance = LiveTalkBalance.Tracker()
         var pointsShown = Set<String>()
-        var updates: Task<Void, Never>?
+        var wasRoom = true   // for the one log line when the mode changes
         var request: Task<Void, Never>?   // the running Catch me up / Ask; cancelled in `end`
-        let stopFlag = LiveFlag()
-        init(config: Config) { self.config = config }
+        init(config: Config, startedAt: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            self.config = config
+            self.startedAt = startedAt
+        }
+        /// The text of the meeting going on: everything outside day mode.
+        var currentLog: LiveTranscriptLog { day?.currentLog(feed.log) ?? feed.log }
     }
 
     init(configProvider: @escaping () -> Config, notify: @escaping (String, String) -> Void,
@@ -74,11 +112,12 @@ final class LiveAssistController {
         self.configProvider = configProvider
         self.notify = notify
         self.log = log
-        model.onPauseChanged = { [weak self] paused in self?.session?.pipe?.paused = paused }
+        model.onPauseChanged = { [weak self] paused in self?.session?.attachment?.pipe.paused = paused }
         model.onDismissCard = { [weak self] id in self?.dismissCard(id) }
         model.onCatchUp = { [weak self] in self?.submit(.catchUp) }
         model.onAsk = { [weak self] q in self?.submit(.ask(q)) }
         model.onOpenCardsFolder = { [weak self] in self?.openCardsFolder() }
+        LiveModelInstaller.shared.onInstalled = { [weak self] in self?.modelInstalled() }
     }
 
     // MARK: Lifecycle
@@ -86,32 +125,232 @@ final class LiveAssistController {
     /// A recording started (the recorder is running). Hook: `MeetingCaptureController.start()`.
     @available(macOS 14.4, *)
     func begin(recorder: MeetingRecorder, isDayMode: Bool) {
-        end(discard: true)   // never two sessions
         let config = configProvider()
+        if isDayMode, config.liveAssist.dayModeOn { beginDayTake(recorder: recorder, config: config); return }
+        end(discard: true)   // never two sessions
         offerRecordingNotice(config: config, isDayMode: isDayMode)
+        beginOrdinary(recorder: recorder, config: config, isDayMode: isDayMode, takeStartedAt: nil)
+    }
+
+    /// Switched on while a recording runs (the menu item, a Settings save): the same session a start would have
+    /// made, from now on. `takeStartedAt` (the capture clock) keeps the live times on the recording's own clock.
+    /// No recording notice: it belongs to the start, and would overwrite the clipboard in the middle of a call.
+    @available(macOS 14.4, *)
+    func beginDuringRecording(recorder: MeetingRecorder, isDayMode: Bool, takeStartedAt: TimeInterval) {
+        let config = configProvider()
+        log("Live assist switched on during the recording")
+        if isDayMode {
+            if config.liveAssist.dayModeOn { beginDayTake(recorder: recorder, config: config) }
+            return
+        }
+        end(discard: true)
+        beginOrdinary(recorder: recorder, config: config, isDayMode: false, takeStartedAt: takeStartedAt)
+    }
+
+    /// A take that is not a day session's. `takeStartedAt` non-nil = it was already running.
+    @available(macOS 14.4, *)
+    private func beginOrdinary(recorder: MeetingRecorder, config: Config, isDayMode: Bool,
+                               takeStartedAt: TimeInterval?) {
         guard !LiveAssistPolicy.isOff(config: config, isDayMode: isDayMode) else { return }   // before any probe
         let decision = LiveAssistPolicy.decide(config: config, isDayMode: isDayMode,
                                                hardwareSupported: HardwareProbe.supportsEmbeddedTranscription,
                                                modelPresent: EmbeddedModelStore.isParakeetOnDisk)
         guard decision != .off else { return }
-        let s = Session(config: config)
+        let now = ProcessInfo.processInfo.systemUptime
+        let s = Session(config: config, startedAt: takeStartedAt ?? now)
         s.recorder = recorder
         session = s
         model.begin(config: config.liveAssist)
+        model.startedLate = takeStartedAt != nil
         if case .blocked(let why) = decision {
-            model.notice = why
-            log("Live assist not started: \(why)")
-        } else if case .start(let canPause) = decision,
-                  let rate = recorder.captureSampleRate, let pipe = LiveAudioPipe(sampleRate: rate, mono: false) {
-            s.pipe = pipe
-            recorder.setLiveSink(pipe.ring)
-            model.canPause = canPause
-            startTranscriber(s, sides: [.microphone, .system])
-        } else {
+            block(s, why)
+        } else if case .start(let canPause) = decision {
+            startTake(s, recorder: recorder, canPause: canPause, offset: now - s.startedAt)
+        }
+        panel.show(model: model)
+        prepare(s)
+        checkModelRoute(s)
+    }
+
+    /// Live text does not run, and why. A missing model also gets the panel's install button.
+    private func block(_ s: Session, _ why: String) {
+        s.blockedOnModel = why == LiveAssistPolicy.modelMissing
+        model.needsModel = s.blockedOnModel
+        model.notice = why
+        log("Live assist not started: \(why)")
+    }
+
+    /// The audio side of an ordinary take, at its start or after the model was installed during it.
+    @available(macOS 14.4, *)
+    private func startTake(_ s: Session, recorder: MeetingRecorder, canPause: Bool, offset: Double) {
+        guard let rate = recorder.captureSampleRate, let pipe = LiveAudioPipe(sampleRate: rate, mono: false) else {
             model.notice = "Live text could not start: the recorder's audio format is unknown."
             log("Live assist not started: unknown capture format")
+            return
         }
-        prepareSession(s)
+        let a = Attachment(pipe: pipe, offset: offset)
+        s.attachment = a
+        pipe.paused = model.paused
+        recorder.setLiveSink(pipe.ring)
+        model.canPause = canPause
+        startTranscriber(s, a, sides: [.microphone, .system])
+    }
+
+    /// The live model was installed while this session was blocked for it (`LiveModelInstall.retry`).
+    private func modelInstalled() {
+        guard #available(macOS 14.4, *), let s = session else { return }
+        let recorder = s.recorder as? MeetingRecorder
+        let retry = LiveModelInstall.retry(blockedOnModel: s.blockedOnModel,
+                                           modelPresent: EmbeddedModelStore.isParakeetOnDisk,
+                                           isDaySession: s.day != nil, dayActive: s.activity.isActive,
+                                           recording: recorder?.isRecording == true,
+                                           attached: s.attachment != nil)
+        guard retry != .nothing else { return }
+        s.blockedOnModel = false
+        model.needsModel = false
+        model.notice = nil
+        log("Live assist: the live model was installed, trying again")
+        switch retry {
+        case .nothing: break
+        case .releaseDay: s.held = false
+        case .attachDay: s.held = false; attach(s)
+        case .startTake:
+            guard let recorder else { return }
+            let decision = LiveAssistPolicy.decide(config: s.config, isDayMode: false,
+                                                   hardwareSupported: HardwareProbe.supportsEmbeddedTranscription,
+                                                   modelPresent: true)
+            if case .blocked(let why) = decision { block(s, why) }
+            if case .start(let canPause) = decision {
+                startTake(s, recorder: recorder, canPause: canPause,
+                          offset: ProcessInfo.processInfo.systemUptime - s.startedAt)
+            }
+        }
+    }
+
+    /// A live session exists (running, blocked or waiting for a call), so there is nothing to begin.
+    var hasSession: Bool { session != nil }
+
+    /// The menu was clicked and live text cannot run for this recording: the panel says why. Nothing is switched on.
+    func showReason(_ why: String) {
+        guard session == nil else { showPanel(); return }
+        model.reset()
+        model.notice = why
+        panel.show(model: model)
+    }
+
+    /// The panel's button row (Direct): whether something records now, and whether it takes new-meeting marks.
+    func setButtons(recording: Bool, newMeeting: Bool) {
+        if model.recording != recording { model.recording = recording }
+        if model.offersNewMeeting != newMeeting { model.offersNewMeeting = newMeeting }
+    }
+
+    // MARK: Day mode
+
+    /// A day take's recorder runs. The session is kept from the take before; the panel is never opened from here.
+    @available(macOS 14.4, *)
+    private func beginDayTake(recorder: MeetingRecorder, config: Config) {
+        if session?.day == nil {
+            end(discard: true)
+            let s = Session(config: config)
+            s.day = LiveDayTimeline(startedAt: Date())
+            session = s
+            model.begin(config: config.liveAssist)
+            model.dayScope = true
+        }
+        guard let s = session else { return }
+        detach(s)
+        // What was changed in Settings since the last take, without touching the text.
+        if s.config.liveAssist != config.liveAssist {
+            s.prepared = false
+            s.matcher = nil
+            model.cards = []
+            model.configure(config.liveAssist)
+        }
+        s.config = config
+        s.recorder = recorder
+        s.points = PointsTracker(points: [])   // each take has its own Quick Notes
+        s.pointsShown = []
+        if s.activity.isActive { attach(s) }
+    }
+
+    /// Once a second while a day take records: load the model while the panel is open or a call is on, release it
+    /// a minute after both stopped.
+    func dayTick(callActive: Bool?) {
+        guard let s = session, s.day != nil else { return }
+        let active = s.activity.observe(now: ProcessInfo.processInfo.systemUptime, panelOpen: panel.isOpen,
+                                        callActive: callActive)
+        if !active {
+            s.held = false
+            if s.attachment != nil { detach(s) }
+        } else if s.attachment == nil, !s.held, #available(macOS 14.4, *) {
+            attach(s)
+        }
+    }
+
+    @available(macOS 14.4, *)
+    private func attach(_ s: Session) {
+        guard let day = s.day, let recorder = s.recorder as? MeetingRecorder, recorder.isRecording else { return }
+        let decision = LiveAssistPolicy.decide(config: s.config, isDayMode: true,
+                                               hardwareSupported: HardwareProbe.supportsEmbeddedTranscription,
+                                               modelPresent: EmbeddedModelStore.isParakeetOnDisk)
+        guard case .start(let canPause) = decision,
+              let rate = recorder.captureSampleRate, let pipe = LiveAudioPipe(sampleRate: rate, mono: false) else {
+            let why: String
+            if case .blocked(let reason) = decision { why = reason }
+            else { why = "Live text could not start: the recorder's audio format is unknown." }
+            s.held = true
+            block(s, why)
+            return
+        }
+        let a = Attachment(pipe: pipe, offset: day.offset(at: Date(), after: s.feed.log))
+        s.attachment = a
+        pipe.paused = model.paused
+        recorder.setLiveSink(pipe.ring)
+        model.canPause = canPause
+        s.blockedOnModel = false
+        model.needsModel = false
+        model.notice = nil
+        startTranscriber(s, a, sides: [.microphone, .system])
+        prepare(s)
+        checkModelRoute(s)   // every time: an Ollama that was not up in the morning may be now
+    }
+
+    /// The take ended and the day goes on: keep the panel and the text, let the audio go. Outside a day session
+    /// (day mode without `live_assist.day_mode`) it is a stop like any other.
+    func detachTake() {
+        guard let s = session, s.day != nil else { end(discard: true); return }
+        detach(s)
+        s.recorder = nil
+        setButtons(recording: false, newMeeting: false)   // between takes there is nothing to mark
+    }
+
+    /// The day is over, whatever ended it.
+    func endDay() {
+        if session?.day != nil { end(discard: true) }
+    }
+
+    /// A meeting changed `secondsAgo` seconds ago: a dividing line, and Catch me up and Ask start from it.
+    func meetingChanged(_ source: LiveDayTimeline.Source, secondsAgo: TimeInterval = 0) {
+        guard let s = session, var day = s.day else { return }
+        day.meetingChanged(at: day.seconds(for: Date()) - max(0, secondsAgo), source: source)
+        s.day = day
+        meetingBoundaryMoved(s)
+    }
+
+    /// The last new-meeting mark was taken back.
+    func markRemoved() {
+        guard let s = session, s.day != nil else { return }
+        s.day?.removeLastMark()
+        meetingBoundaryMoved(s)
+    }
+
+    private func meetingBoundaryMoved(_ s: Session) {
+        s.balance = LiveTalkBalance.Tracker()   // its running totals are per meeting
+        model.openQuestion = nil
+        model.talkBalance = nil
+        model.talkBalanceOver = false
+        model.show(s.feed, day: s.day)
+        refreshCoach(s)
     }
 
     /// Every stop path. The live text is never kept, so `discard` makes no difference here (kept so the callers
@@ -125,21 +364,43 @@ final class LiveAssistController {
         panel.close()   // also with no session: "starts with the next recording" must not outlive the take
         guard let s = session else { return }
         session = nil
-        s.stopFlag.set()
         s.request?.cancel()   // reaches URLSession through the timeout's task group; nothing is left running
         s.request = nil
+        release(s.attachment, of: s, saying: "Live assist ended")
+        s.attachment = nil
+        model.end()
+    }
+
+    /// Stop the audio side. The live text is thrown away at every stop, so the tail decode of `finish()` would be
+    /// wasted work that keeps the model busy into the next pipeline pass: cancel on every path.
+    private func release(_ a: Attachment?, of s: Session, saying: String) {
+        guard let a else { return }
+        a.stopFlag.set()
         if #available(macOS 14.4, *) { (s.recorder as? MeetingRecorder)?.setLiveSink(nil) }
-        s.pipe?.stop()
-        s.updates?.cancel()
-        if let t = s.transcriber {
+        a.pipe.stop()
+        a.updates?.cancel()
+        if let t = a.transcriber {
             let stats = t.stats
-            log("Live assist ended: \(stats.decodes) decodes, \(stats.failures) failed, "
-                + "\(Int(stats.skippedSeconds)) s skipped, \(s.pipe?.ring.droppedFrames ?? 0) frames dropped")
-            // The live text is thrown away at every stop, so the tail decode of `finish()` would be wasted work that
-            // keeps the model busy into the next pipeline pass: cancel on every path.
+            log("\(saying): \(stats.decodes) decodes, \(stats.failures) failed, "
+                + "\(Int(stats.skippedSeconds)) s skipped, \(a.pipe.ring.droppedFrames) frames dropped")
             Task.detached(priority: .utility) { await t.cancel() }
         }
-        model.end()
+    }
+
+    /// A day session lets its model go; the text stays.
+    private func detach(_ s: Session) {
+        guard let a = s.attachment else { return }
+        s.attachment = nil
+        release(a, of: s, saying: "Live assist released the model")
+        coachTimer?.invalidate(); coachTimer = nil
+        s.feed.detach()
+        model.status = nil
+        model.isLive = false
+        model.canPause = false
+        model.openQuestion = nil
+        model.talkBalance = nil
+        model.talkBalanceOver = false
+        model.show(s.feed, day: s.day)
     }
 
     func showPanel() {
@@ -147,9 +408,11 @@ final class LiveAssistController {
             model.reset()
             model.notice = configProvider().liveAssist.enabled
                 ? "Live assist starts with the next recording."
-                : "Live assist is off. Switch it on in Settings, Recording."
+                : "Live assist is off. Choose Live Assist\u{2026} in the menu while recording."
         }
         panel.show(model: model)
+        // Opened in a day: the model loads now, not at the next tick. An unreadable call signal does not matter here.
+        if session?.day != nil { dayTick(callActive: nil) }
     }
 
     // MARK: Test hook (docs/live-assist.md, "Testing on a copy")
@@ -167,12 +430,15 @@ final class LiveAssistController {
         model.begin(config: config.liveAssist)
         let mono = format.channels < 2
         guard let pipe = LiveAudioPipe(sampleRate: format.sampleRate, mono: mono) else { return }
-        s.pipe = pipe
+        let a = Attachment(pipe: pipe, offset: 0)
+        s.attachment = a
         model.canPause = true
         model.notice = "Test audio: \(url.lastPathComponent)"
-        startTranscriber(s, sides: mono ? [.mixed] : [.microphone, .system])
-        prepareSession(s)
-        let ring = pipe.ring, flag = s.stopFlag
+        startTranscriber(s, a, sides: mono ? [.mixed] : [.microphone, .system])
+        panel.show(model: model)
+        prepare(s)
+        checkModelRoute(s)
+        let ring = pipe.ring, flag = a.stopFlag
         Thread.detachNewThread {
             do { try LiveTestAudio.feed(url, into: ring, shouldStop: { flag.isSet }) }
             catch { print("[Distavo] live test audio: \(error.localizedDescription)") }
@@ -181,53 +447,76 @@ final class LiveAssistController {
 
     // MARK: Session pieces
 
-    private func prepareSession(_ s: Session) {
-        panel.show(model: model)
+    private func prepare(_ s: Session) {
+        guard !s.prepared else { return }
+        s.prepared = true
         if s.config.liveAssist.cueCardsOn { loadCards(s) }
-        if s.config.liveAssist.catchUpOn || s.config.liveAssist.askOn { checkModelRoute(s) }
     }
 
-    private func startTranscriber(_ s: Session, sides: [LiveAudioSide]) {
+    /// The session and attachment a late callback belongs to, or nil when either is gone.
+    private func current(_ id: UUID, _ attachment: UUID) -> (Session, Attachment)? {
+        guard let s = session, s.id == id, let a = s.attachment, a.id == attachment else { return nil }
+        return (s, a)
+    }
+
+    private func startTranscriber(_ s: Session, _ a: Attachment, sides: [LiveAudioSide]) {
         model.status = "Loading the live text model…"
-        let id = s.id
+        let id = s.id, attachment = a.id
         Task { [weak self] in
             do {
                 let decoder = try await ParakeetLiveDecoder.load(languageHint: "en")
-                guard let self, let current = self.session, current.id == id else { await decoder.release(); return }
+                guard let self, let (s, a) = self.current(id, attachment) else { await decoder.release(); return }
                 let t = LiveTranscriber(decoder: decoder, sides: sides)
-                current.transcriber = t
-                current.pipe?.attach(t)
+                a.transcriber = t
+                a.pipe.attach(t)
                 self.model.status = nil
                 self.model.isLive = true
-                self.startCoach(current)   // only once live text really runs: never while loading, blocked or failed
-                current.updates = Task { [weak self] in
-                    for await update in t.updates { self?.apply(update, session: id) }
-                    self?.transcriberEnded(session: id, stats: t.stats)
+                self.startCoach(s)   // only once live text really runs: never while loading, blocked or failed
+                a.updates = Task { [weak self] in
+                    for await update in t.updates { self?.apply(update, session: id, attachment: attachment) }
+                    self?.transcriberEnded(session: id, attachment: attachment, stats: t.stats)
                 }
             } catch {
-                guard let self, self.session?.id == id else { return }
+                guard let self, self.current(id, attachment) != nil else { return }
                 self.failed("could not load the live text model", error)
             }
         }
     }
 
-    private func apply(_ update: LiveTextUpdate, session id: UUID) {
-        guard let s = session, s.id == id else { return }
-        let newlyFinal = s.feed.apply(update)
+    private func apply(_ update: LiveTextUpdate, session id: UUID, attachment: UUID) {
+        guard let (s, a) = current(id, attachment) else { return }
+        let newlyFinal = s.feed.apply(a.offset == 0 ? update : update.shifted(by: a.offset), now: a.seconds)
+        logRoomChange(s)
         if s.config.liveAssist.pointsToCoverOn { for line in newlyFinal { s.points.add(line) } }
         if var matcher = s.matcher {
-            for line in newlyFinal { _ = matcher.feed(line) }
+            for line in newlyFinal { _ = matcher.feed(line, everySide: s.feed.room.isRoom(at: line.start)) }
             s.matcher = matcher
             model.cards = matcher.shown
         }
-        model.show(s.feed)
+        model.show(s.feed, day: s.day)
         refreshCoach(s)
     }
 
-    private func transcriberEnded(session id: UUID, stats: LiveTranscriber.Stats) {
-        guard let s = session, s.id == id, !s.stopFlag.isSet else { return }
+    /// One log line, without any text of the call, when "me"/"them" appear or go.
+    private func logRoomChange(_ s: Session) {
+        guard s.wasRoom != s.feed.room.isRoom else { return }
+        s.wasRoom = s.feed.room.isRoom
+        log(s.wasRoom ? "Live assist: no call audio, speakers are not told apart"
+                      : "Live assist: call audio heard, speakers are told apart")
+    }
+
+    /// The five minutes can run out while nothing arrives.
+    private func tickRoom(_ s: Session, now: Double) {
+        guard s.feed.refreshRoom(now: now) else { return }
+        logRoomChange(s)
+        model.show(s.feed, day: s.day)
+    }
+
+    private func transcriberEnded(session id: UUID, attachment: UUID, stats: LiveTranscriber.Stats) {
+        guard let (s, a) = current(id, attachment), !a.stopFlag.isSet else { return }
         model.isLive = false
         if stats.stoppedAfterFailures {
+            s.held = true
             stopLiveAudio(s)   // nothing consumes the audio any more: no draining, resampling or copying
             model.notice = "Live text stopped after repeated errors. The recording goes on."
             log("Live assist: live text stopped after \(stats.failures) failed decodes; the recording goes on")
@@ -240,14 +529,14 @@ final class LiveAssistController {
         model.isLive = false
         model.notice = "Live text is off for this recording: \(error.localizedDescription)"
         log("Live assist: \(what) (\(error.localizedDescription)); the recording goes on")
-        if let s = session { stopLiveAudio(s) }
+        if let s = session { s.held = true; stopLiveAudio(s) }
     }
 
     /// The audio side of live assist ends but the session (panel, notice) stays: stop the pipe and clear the
     /// recorder's live sink so the recorder stops copying into the ring.
     private func stopLiveAudio(_ s: Session) {
         stopCoach()
-        s.pipe?.stop()
+        s.attachment?.pipe.stop()
         if #available(macOS 14.4, *) { (s.recorder as? MeetingRecorder)?.setLiveSink(nil) }
     }
 
@@ -285,6 +574,9 @@ final class LiveAssistController {
     private func refreshCoach(_ s: Session) {
         guard coachTimer != nil else { return }   // not started (live text not running) or stopped
         let la = s.config.liveAssist
+        let now = max(s.attachment?.seconds ?? 0, s.feed.log.lastEnd ?? 0)
+        tickRoom(s, now: now)
+        let room = s.feed.room.isRoom
         if la.pointsToCoverOn {
             let typed = quickNotePoints()
             if typed != s.points.points { s.points.setPoints(typed) }
@@ -292,18 +584,25 @@ final class LiveAssistController {
             if keys != s.pointsShown { s.pointsShown = keys; onPointsHeard(keys) }
         }
         guard la.openQuestionOn || la.talkBalanceOn else { return }
-        let lines = s.feed.log.lines
+        let lines = s.currentLog.lines
         let tentative: (LiveTranscriptLine) -> Bool = { s.feed.isTentative($0) }
-        let now = max(s.pipe?.seconds ?? 0, s.feed.log.lastEnd ?? 0)
         if la.openQuestionOn {
-            let label = LiveOpenQuestion.current(lines: lines, now: now, isTentative: tentative)?.label
+            let label = LiveOpenQuestion.current(lines: lines, now: now, isTentative: tentative,
+                                                 roomSince: room ? s.feed.room.since : nil)?.label
             if label != model.openQuestion { model.openQuestion = label }
         }
         if la.talkBalanceOn {
-            let reading = s.balance.reading(lines: lines, isTentative: tentative, now: now,
-                                            monologueLimit: Double(la.monologueSeconds))
-            if reading?.text != model.talkBalance { model.talkBalance = reading?.text }
-            let over = reading?.isOver ?? false
+            var text: String?
+            var over = false
+            if room {   // no share and no monologue warning: say why, once there is text to say it about
+                if lines.contains(where: { !tentative($0) }) { text = LiveRoomMode.balanceNote }
+            } else {
+                let reading = s.balance.reading(lines: s.feed.room.balanceLines(lines), isTentative: tentative,
+                                                now: now, monologueLimit: Double(la.monologueSeconds))
+                text = reading?.text
+                over = reading?.isOver ?? false
+            }
+            if text != model.talkBalance { model.talkBalance = text }
             if over != model.talkBalanceOver { model.talkBalanceOver = over }
         }
     }
@@ -345,6 +644,7 @@ final class LiveAssistController {
     // MARK: Catch me up and Ask
 
     private func checkModelRoute(_ s: Session) {
+        guard s.config.liveAssist.catchUpOn || s.config.liveAssist.askOn else { return }
         let config = s.config, id = s.id
         Task { [weak self] in
             let why = await LiveAssistRoute.endpointReason(config)
@@ -387,8 +687,10 @@ final class LiveAssistController {
         guard let s = session else { gate.reset(); return }
         let id = s.id
         let config = s.config
-        let log = s.feed.log
-        let now = s.pipe?.seconds ?? (log.lastEnd ?? 0)
+        let now = s.attachment?.seconds ?? s.day?.seconds(for: Date()) ?? (s.currentLog.lastEnd ?? 0)
+        tickRoom(s, now: now)
+        let log = s.feed.promptLog(s.currentLog)
+        let room = s.feed.room.isRoom
         model.requestNote = nil
         switch request {
         case .catchUp: model.catchUpBusy = true
@@ -404,9 +706,10 @@ final class LiveAssistController {
             case (.unavailable(let why), .ask): ask = .failed(why)
             case (.model(let m, let ctx), .catchUp):
                 catchUp = await LiveCatchUp.run(log: log, now: now, minutes: config.liveAssist.catchUpMinutes,
-                                                language: nil, contextSize: ctx, model: m)
+                                                language: nil, contextSize: ctx, model: m, room: room)
             case (.model(let m, let ctx), .ask(let q)):
-                ask = await LiveAsk.run(question: q, log: log, now: now, language: nil, contextSize: ctx, model: m)
+                ask = await LiveAsk.run(question: q, log: log, now: now, language: nil, contextSize: ctx, model: m,
+                                        room: room)
             }
             // A request of an ended session writes nothing into a later session's panel.
             guard !Task.isCancelled, let self, self.session?.id == id else { return }

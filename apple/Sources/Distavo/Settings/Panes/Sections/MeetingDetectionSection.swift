@@ -9,7 +9,7 @@ struct MeetingDetectionSection: View {
     @State private var newApp = ""
 
     var body: some View {
-        Section("Meeting detection") {
+        TourSection("Meeting detection", anchor: "meeting-detection") {
             Toggle("Offer to record when a call starts", isOn: $model.draft.meetingDetection.enabled)
                 .withHelp("While this is on, Distavo checks about once a second whether one of the apps below is capturing from the microphone, and then shows a notification with Record and Not now buttons. Nothing is recorded until you click Record. It reads only which apps are running and which are using the microphone - it never listens to or opens the microphone. Google Meet in a browser is detected only if you switch on \"Also watch browsers\" below; then any other microphone use in a browser (a voice message, a dictation site) also prompts, because a browser does not say which tab is using the microphone and Distavo never reads tab titles. Some apps capture audio from a helper process under a different name; if a call is not detected, add that helper's bundle id.")
             SettingCaption("Nothing is recorded until you click Record.")

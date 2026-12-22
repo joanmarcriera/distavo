@@ -31,6 +31,7 @@ public enum SettingsAnchors {
 
     public static let all: [SettingsAnchor] = [
         // Recording
+        SettingsAnchor("settings-file", .general, "Settings file"),
         SettingsAnchor("meeting-recorder", .recording, "Meeting recorder", needsRecorder: true),
         SettingsAnchor("day-mode", .recording, "Day mode", editions: [.direct], needsRecorder: true),
         SettingsAnchor("names-later", .recording, "Names later"),

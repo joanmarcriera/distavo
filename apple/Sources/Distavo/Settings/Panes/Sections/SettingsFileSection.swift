@@ -34,7 +34,7 @@ struct SettingsFileSection: View {
     }
 
     var body: some View {
-        Section("Settings file") {
+        TourSection("Settings file", anchor: "settings-file") {
             HStack {
                 Button("Export Settings…") { exportSettings() }
                 Button("Import Settings…") { showingImporter = true }

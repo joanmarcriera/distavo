@@ -108,6 +108,7 @@ final class TourTeachesTests: XCTestCase {
         for s in TourCatalog.steps {
             guard case .settings(let pane, let anchor) = s.action else { continue }
             if s.id == "more" { XCTAssertNil(anchor, "a pointer to two panes names no section"); continue }
+            if s.id == "features-overview" { XCTAssertNil(anchor, "the Features pane is one list, it has no sections"); continue }
             let id = try? XCTUnwrap(anchor, "\(s.id) lands on a pane, not a section")
             guard let id else { continue }
             XCTAssertNotNil(SettingsAnchors.anchor(id, in: pane), "\(s.id): \(id) is not a section of \(pane)")

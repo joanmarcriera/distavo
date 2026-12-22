@@ -408,7 +408,7 @@ public enum TourCatalog {
         TourStep(
             id: "settings-file", title: "Back up and move your settings",
             body: "At the bottom of Settings > General you can export your settings to a file, import one, go back to an earlier version or restore the defaults. Distavo keeps the last 20 versions of your settings by itself. An import shows what would change before anything is written, and anything that would send recordings elsewhere, stop or delete recordings, or store voices needs its own tick.",
-            symbol: "arrow.up.arrow.down.square", since: "1.26.0", inFullTour: false, action: .settings(.general),
+            symbol: "arrow.up.arrow.down.square", since: "1.26.0", inFullTour: false, action: .settings(.general, anchor: "settings-file"),
             points: [
                 "Export Settings\u{2026} writes a file you can keep or take to another Mac.",
                 "Import Settings\u{2026} shows every change first; this Mac keeps its own folders unless you tick them.",

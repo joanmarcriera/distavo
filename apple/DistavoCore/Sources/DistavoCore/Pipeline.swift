@@ -550,8 +550,13 @@ public enum Pipeline {
             // this exact source file — re-converting it is wasted work on every
             // retry of a slow AVFoundation pass. Only trust it when it is newer
             // than the source recording, so an edited/re-recorded file still
-            // gets a fresh conversion.
-            if !wavIsFresh(wavPath: wavPath, sourcePath: path) {
+            // gets a fresh conversion, and when it is not an unfinished one.
+            var reuseWav = wavIsFresh(wavPath: wavPath, sourcePath: path)
+            if reuseWav {
+                reuseWav = !wavIsUnfinished(wavSeconds: await deps.audioDurationSeconds(wavPath),
+                                            sourceSeconds: await deps.audioDurationSeconds(path))
+            }
+            if !reuseWav {
                 do { try await deps.convertToWav(path, wavPath); state.clearTransientConvertFailures(base) } catch {
                     // #5283: the same conversion failure twice is terminal, not a retry per launch.
                     // Drive d (#1793): a transient one (never a cancellation) is terminal after a run of five.
@@ -1634,6 +1639,16 @@ public enum Pipeline {
               let sourceDate = (try? fm.attributesOfItem(atPath: sourcePath.path))?[.modificationDate] as? Date
         else { return false }
         return wavDate >= sourceDate
+    }
+
+    /// True when a work WAV holds less than its recording: a conversion that a quit or crash ended. Such a file opens
+    /// as 0 s and used to set a whole meeting aside as too short. The converter now renames only a finished file; this
+    /// also heals the ones older versions left. An unknown length proves nothing, so that WAV is reused as before.
+    static func wavIsUnfinished(wavSeconds: Double?, sourceSeconds: Double?) -> Bool {
+        guard let wavSeconds else { return false }
+        if wavSeconds <= 0 { return true }
+        guard let sourceSeconds else { return false }
+        return sourceSeconds - wavSeconds > max(5, sourceSeconds * 0.02)
     }
 }
 

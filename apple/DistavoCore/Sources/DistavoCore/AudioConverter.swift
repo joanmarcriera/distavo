@@ -42,11 +42,28 @@ public enum AudioConverter {
                 + "(AVFoundation can't decode them). Convert to .m4a/.mp4/.wav first.")
         }
 
-        // File-to-file first: it never opens an audio device (see below). Anything
-        // AVAudioFile cannot open, or fails on, goes through the asset reader.
-        if (try? convertWithAudioFile(source: source, dest: dest)) == true { return }
-        try? FileManager.default.removeItem(at: dest)
-        try await convertWithAssetReader(source: source, dest: dest)
+        // Written under a hidden name and renamed when whole: AVAudioFile writes the length when it closes, so a file
+        // left by a quit or crash opens as 0 s, and `Pipeline.wavIsFresh` would trust it under the final name.
+        let fm = FileManager.default
+        let staging = stagingURL(for: dest)
+        do {
+            // File-to-file first: it never opens an audio device (see below). Anything
+            // AVAudioFile cannot open, or fails on, goes through the asset reader.
+            if (try? convertWithAudioFile(source: source, dest: staging)) != true {
+                try? fm.removeItem(at: staging)
+                try await convertWithAssetReader(source: source, dest: staging)
+            }
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: staging, to: dest)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    /// One fixed name per destination, so the next conversion replaces what an interrupted one left.
+    static func stagingURL(for dest: URL) -> URL {
+        dest.deletingLastPathComponent().appendingPathComponent(".converting-\(dest.lastPathComponent)")
     }
 
     /// Decode with `AVAudioFile` + `AVAudioConverter`: pure file-to-file work.

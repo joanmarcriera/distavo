@@ -4,3 +4,4 @@
 • Two copies of Distavo on one Mac can no longer take each other's unfinished recording.
 • Notifications never show what was said in a meeting.
 • Tour steps for the new features, in What's New in the Help menu.
+• A recording whose conversion was interrupted by a quit is converted again instead of being set aside as too short.

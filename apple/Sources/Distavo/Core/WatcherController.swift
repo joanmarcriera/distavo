@@ -1071,7 +1071,7 @@ final class WatcherController: ObservableObject {
             log("Regenerate not done: \(base) — \(result.message)")
             // The validator quotes the model's own words ('<phrase>' appears N times): never on a notification
             // (lock screen, shared screen). The log keeps the full reason.
-            let reason = result.message.replacingOccurrences(of: "'[^']*'", with: "a phrase", options: .regularExpression)
+            let reason = SummaryValidator.publicReason(result.message)
             notifier.notify(title: "Note not regenerated", body: "\(base): \(reason)")
         }
         refreshActivity()

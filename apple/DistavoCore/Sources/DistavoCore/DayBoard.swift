@@ -447,7 +447,10 @@ public enum DayBoard {
     /// working material (speakers, ledger, tasks, corrections, statistics). Deterministic, no model. Frontmatter,
     /// the warnings block (any `>` line), code, tables and checkbox lines are skipped; Markdown marks, a leading star
     /// and "mm:ss" are removed; control and bidi characters are dropped; at most `gistLimit` characters.
-    public static func gist(ofNote note: String) -> String? {
+    /// `skippingHeadings` (lower-cased prefixes) and `accepting` narrow what may be chosen (`NotesLibrary`'s note
+    /// names); the board itself passes neither.
+    public static func gist(ofNote note: String, skippingHeadings: [String] = [],
+                            accepting accept: (String) -> Bool = { _ in true }) -> String? {
         var lines = note.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         if lines.first?.trimmingCharacters(in: .whitespaces) == "---",
            let close = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
@@ -482,10 +485,10 @@ public enum DayBoard {
                        "tracked terms", "questions asked", "points to cover", "conversation statistics", "open questions"]
         let others = sections.filter { s in
             guard let h = s.heading else { return true }
-            return !working.contains { h.hasPrefix($0) }
+            return !(working + skippingHeadings).contains { h.hasPrefix($0) }
         }
         for group in [highlights, summaries, others] {
-            for s in group { if let g = firstText(in: s.lines) { return g } }
+            for s in group { if let g = firstText(in: s.lines, accepting: accept) { return g } }
         }
         return nil
     }
@@ -494,7 +497,7 @@ public enum DayBoard {
         text.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ":"))).lowercased()
     }
 
-    private static func firstText(in lines: [String]) -> String? {
+    private static func firstText(in lines: [String], accepting accept: (String) -> Bool) -> String? {
         for raw in lines {
             let t = raw.trimmingCharacters(in: .whitespaces)
             if t.isEmpty || t.hasPrefix("|") || t.hasPrefix("---") || t.hasPrefix("===") { continue }
@@ -505,7 +508,7 @@ public enum DayBoard {
             } else if let end = text.range(of: #"[.!?](?=\s|$)"#, options: .regularExpression) {
                 text = String(text[..<end.upperBound])   // prose: its first sentence
             }
-            if let g = cleanGist(text), !isPlaceholder(g) { return g }
+            if let g = cleanGist(text), !isPlaceholder(g), accept(g) { return g }
         }
         return nil
     }

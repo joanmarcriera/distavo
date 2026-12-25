@@ -75,4 +75,13 @@ public enum SummaryValidator {
         }
         return failures
     }
+
+    /// A failure reason that is safe on a notification (lock screen, shared screen). The repetition check quotes the
+    /// model's own words, which may hold apostrophes, so the phrase is cut greedily up to the check's fixed ending,
+    /// never by matching quotes. The log keeps the full reason.
+    public static func publicReason(_ message: String) -> String {
+        message.replacingOccurrences(of: "possible repetition collapse: .* appears [0-9]+ times",
+                                     with: "possible repetition collapse",
+                                     options: .regularExpression)
+    }
 }

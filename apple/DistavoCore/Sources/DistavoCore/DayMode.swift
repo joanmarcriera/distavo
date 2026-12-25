@@ -24,6 +24,9 @@ public struct DayModeConfig: Codable, Equatable, Sendable {
     /// (decided 2026-12-06: off on decode when the key is absent and for fresh installs; a config that saved
     /// `true` keeps it). Off = keep the session and say in the note that it would have been deleted.
     public var deleteWithoutMyVoice: Bool
+    /// Ask the voice-activity detector first and set a take nobody spoke in aside without transcribing it, recording
+    /// kept (`SpeechGate`, docs/day-mode.md "Empty rooms"). OFF on decode and for fresh installs.
+    public var skipSilentTakes: Bool
 
     public static let silenceMinutesRange = 1...30
     public static let defaultSilenceMinutes = 4
@@ -33,14 +36,17 @@ public struct DayModeConfig: Codable, Equatable, Sendable {
         case allowedOn = "allowed_on"
         case sessionSilenceMinutes = "session_silence_minutes"
         case deleteWithoutMyVoice = "delete_without_my_voice"
+        case skipSilentTakes = "skip_silent_takes"
     }
 
     public init(allowedMachine: String = "", allowedOn: String = "",
-                sessionSilenceMinutes: Int = DayModeConfig.defaultSilenceMinutes, deleteWithoutMyVoice: Bool = false) {
+                sessionSilenceMinutes: Int = DayModeConfig.defaultSilenceMinutes, deleteWithoutMyVoice: Bool = false,
+                skipSilentTakes: Bool = false) {
         self.allowedMachine = allowedMachine
         self.allowedOn = allowedOn
         self.sessionSilenceMinutes = Self.clampSilence(sessionSilenceMinutes)
         self.deleteWithoutMyVoice = deleteWithoutMyVoice
+        self.skipSilentTakes = skipSilentTakes
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,6 +57,7 @@ public struct DayModeConfig: Codable, Equatable, Sendable {
         sessionSilenceMinutes = Self.clampSilence(
             (try? c.decodeIfPresent(Int.self, forKey: .sessionSilenceMinutes)).flatMap { $0 } ?? d.sessionSilenceMinutes)
         deleteWithoutMyVoice = (try? c.decodeIfPresent(Bool.self, forKey: .deleteWithoutMyVoice)).flatMap { $0 } ?? d.deleteWithoutMyVoice
+        skipSilentTakes = (try? c.decodeIfPresent(Bool.self, forKey: .skipSilentTakes)).flatMap { $0 } ?? d.skipSilentTakes
     }
 
     public static func clampSilence(_ m: Int) -> Int {

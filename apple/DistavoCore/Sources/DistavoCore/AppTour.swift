@@ -415,6 +415,36 @@ public enum TourCatalog {
                 "Restore an Earlier Version\u{2026} lists the versions Distavo kept for you.",
                 "None of this runs while a recording is in progress.",
             ]),
+        TourStep(
+            id: "live-find", title: "Find a word in the live text",
+            body: "The Live Assist panel now has a find field that searches everything said so far in the call, not only the lines on screen. When you scroll up to read, the text stays where you are and a Latest button takes you back. Copy puts the call, the last minutes, the catch-up or an answer on this Mac's clipboard, only when you press it. A line tells you when the live text is behind.",
+            symbol: "text.magnifyingglass", since: "1.27.0", inFullTour: false,
+            action: .settings(.recording, anchor: "live-assist"), needsRecorder: true,
+            points: [
+                "Type a word in the find field to see how often it was said and step through the places.",
+                "Scroll up to read; Latest shows how many new lines arrived meanwhile.",
+                "Catch me up can cover the last 1, 5 or 10 minutes.",
+                "Live text is still never saved; Copy is the only way it leaves the panel.",
+            ]),
+        TourStep(
+            id: "work-wavs", title: "Get disk space back",
+            body: "For every recording Distavo keeps a second, smaller copy that it made for transcription. Once the note is written that copy is no longer needed. Settings > General > Transcription copies shows how much space they take and can remove the ones that are safe to remove; your recordings and notes are never touched. A copy whose recording is gone is kept, because it is then the only audio left.",
+            symbol: "internaldrive", since: "1.27.0", inFullTour: false, action: .settings(.general, anchor: "work-wavs"),
+            points: [
+                "The section says how many copies there are and how much can be freed.",
+                "Switch on the option to have them removed a day after the note is written.",
+                "Off until you switch it on; a settings file cannot switch it on without your tick.",
+            ]),
+        TourStep(
+            id: "empty-rooms", title: "Empty rooms are not transcribed",
+            body: "When the day is recorded, many sessions hold no talk at all. With the new option in Settings > Recording > Day mode, a session in which nobody speaks is set aside before any speech model is loaded; a session with only a few words gets no note. The recording is always kept, and Process now still transcribes it. Live assist also rests while nobody speaks and wakes on sound. Download edition only.",
+            symbol: "moon.zzz", since: "1.27.0", editions: [.direct], inFullTour: false,
+            action: .settings(.recording, anchor: "day-mode"), needsRecorder: true,
+            points: [
+                "Off until you switch it on in Settings > Recording > Day mode.",
+                "Sessions set aside are listed in the menu, where you can process or delete them.",
+                "Nothing is deleted by this option.",
+            ]),
     ]
 
     /// Whether a step belongs in a tour for this edition on this Mac.

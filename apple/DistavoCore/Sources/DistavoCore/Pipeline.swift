@@ -89,8 +89,9 @@ public struct ProcessResult: Equatable {
     /// activity log (`StopSheetTemplate.logLine`, names only). Set only on a `.done` result, so a deferred
     /// retry does not repeat it; nil otherwise (Vikunja #6667).
     public var templateLine: String?
-    /// A kept day session with no words (status `.tooShort`, reason `DayModeDisposal.keptWithoutWords`): the
-    /// app says nothing about it but a log line (a day asks nothing and notifies nothing).
+    /// A kept day session with no words, or too few for a note (status `.tooShort`; reason `keptWithoutWords`,
+    /// `keptWithFewWords`, `keptNearWordless(words:seconds:)` or, before transcription, `keptNoSpeechDetected` of
+    /// `DayModeDisposal`): the app says nothing about it but a log line (a day asks nothing and notifies nothing).
     public var dayModeNoWords = false
     /// Set on a `.deferred` result when a server has kept the recording waiting for three attempts: the one
     /// notification text for it (`DeferralPolicy`). nil on every other result.
@@ -257,6 +258,10 @@ public struct PipelineDeps {
     /// Day mode (docs/day-mode.md): whether it is allowed on this Mac. nil (the default, and every edition but
     /// Direct) keeps the session rule inert: a recording with a `.day.json` is then an ordinary recording.
     public var dayModeAllowed: ((Config) -> Bool)?
+    /// Voice activity of a 16 kHz work WAV for `day_mode.skip_silent_takes` (`SpeechGate`). nil (the default) keeps
+    /// the rule inert, and a nil answer means "unknown": the take is transcribed as usual. The app wires it to
+    /// `SpeechDetector` (DistavoEmbedded) in the Direct edition.
+    public var speechActivity: ((URL) async -> SpeechActivity?)?
 
     public init(
         convertToWav: @escaping (URL, URL) async throws -> Void,
@@ -545,8 +550,13 @@ public enum Pipeline {
             // this exact source file — re-converting it is wasted work on every
             // retry of a slow AVFoundation pass. Only trust it when it is newer
             // than the source recording, so an edited/re-recorded file still
-            // gets a fresh conversion.
-            if !wavIsFresh(wavPath: wavPath, sourcePath: path) {
+            // gets a fresh conversion, and when it is not an unfinished one.
+            var reuseWav = wavIsFresh(wavPath: wavPath, sourcePath: path)
+            if reuseWav {
+                reuseWav = !wavIsUnfinished(wavSeconds: await deps.audioDurationSeconds(wavPath),
+                                            sourceSeconds: await deps.audioDurationSeconds(path))
+            }
+            if !reuseWav {
                 do { try await deps.convertToWav(path, wavPath); state.clearTransientConvertFailures(base) } catch {
                     // #5283: the same conversion failure twice is terminal, not a retry per launch.
                     // Drive d (#1793): a transient one (never a cancellation) is terminal after a run of five.
@@ -589,6 +599,35 @@ public enum Pipeline {
             }
 
             lap("convert")
+            // Empty rooms (docs/day-mode.md, `day_mode.skip_silent_takes`): a day take nobody spoke in is set aside
+            // here, before language detection or any speech model. Only a take nothing else speaks for: no typed
+            // notes, key moment or protected part, no earlier decision to keep it and no note. Unsure = transcribe.
+            if config.dayMode.skipSilentTakes, variant == nil, let detect = deps.speechActivity,
+               let allowed = deps.dayModeAllowed, allowed(config),
+               let session = DaySession.load(workDir: workDir, base: sourceBase),
+               session.kept != true, session.takeProtection == nil,
+               !DayModeVoiceCheck.ownerTouched(workDir: workDir, base: sourceBase),
+               !FileManager.default.fileExists(atPath: notePath.path) {
+                // One await per statement (see the duplicate-call record above).
+                let activity = await detect(wavPath)
+                // Against the recording's own length, not only the work WAV's: a WAV cut short by a crash is
+                // trusted by `wavIsFresh`, and hearing all of IT says nothing about the rest of the take.
+                let sourceSeconds = await deps.audioDurationSeconds(path)
+                let wavSeconds = await deps.audioDurationSeconds(wavPath)
+                let seconds = sourceSeconds.flatMap { source in wavSeconds.map { max(source, $0) } }
+                // Set aside only when "kept" is on disk: kept for good, so asking again transcribes it and it is
+                // never deleted by the voice check (which did not hear it); the note says so.
+                if case .noSpeech(let measure) = SpeechGate.assess(activity, takeSeconds: seconds), let seconds,
+                   (try? session.keeping(note: DayModeDisposal.noSpeechKeptNote)
+                       .save(workDir: workDir, base: sourceBase)) != nil {
+                    state.markTooShort(base, DayModeDisposal.keptNoSpeechDetected, fileSize: DistavoState.fileSize(path))
+                    var kept = ProcessResult(status: .tooShort, base: base, message: DayModeDisposal.keptNoSpeechDetected)
+                    kept.dayModeCheck = SpeechGate.logLine(measure, takeSeconds: seconds)
+                    kept.dayModeNoWords = true
+                    return kept
+                }
+                lap("speech check")
+            }
             deps.onPhase?(.transcribing)
             // #6759: a long recording goes to the engine in bounded parts (memory and CoreML buffers grew with the
             // length of the file; 4 h 21 min aborted the app), then the parts are stitched back together.
@@ -738,17 +777,28 @@ public enum Pipeline {
                 return ProcessResult(status: .failed, base: base, message: "empty transcript")
             }
             // A day session with a handful of words (a cough, a door, a word to somebody passing) is set aside the
-            // same way, unless the owner typed notes or marked a moment in it: 15 words make no summary.
+            // same way, unless the owner typed notes or marked a moment in it: 15 words make no summary. So is a
+            // near-wordless one, an empty room's stray words (`DayModeDisposal.isNearWordless`, which needs the
+            // take's length).
             if isDaySession, variant == nil, !FileManager.default.fileExists(atPath: notePath.path),
                !(ScratchpadNotes.load(workDir: workDir, base: sourceBase)?.hasContent ?? false),
-               RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.marks.isEmpty ?? true,
-               TranscriptCleaner.segments(from: result).reduce(0, { $0 + $1.text.spokenWordCount })
-                   < DayModeDisposal.minWordsForNote {
-                LongRecording.removeCaches(workDir: workDir, base: base)
-                state.markTooShort(base, DayModeDisposal.keptWithFewWords, fileSize: DistavoState.fileSize(path))
-                var kept = ProcessResult(status: .tooShort, base: base, message: DayModeDisposal.keptWithFewWords)
-                kept.dayModeCheck = dayModeCheck; kept.dayModeNoWords = true
-                return kept
+               RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.marks.isEmpty ?? true {
+                let words = TranscriptCleaner.segments(from: result).reduce(0, { $0 + $1.text.spokenWordCount })
+                var setAside: String?
+                if words < DayModeDisposal.minWordsForNote {
+                    setAside = DayModeDisposal.keptWithFewWords
+                } else if words < DayModeDisposal.nearWordlessWords,
+                          let seconds = await deps.audioDurationSeconds(wavPath),
+                          DayModeDisposal.isNearWordless(words: words, seconds: seconds) {
+                    setAside = DayModeDisposal.keptNearWordless(words: words, seconds: seconds)
+                }
+                if let setAside {
+                    LongRecording.removeCaches(workDir: workDir, base: base)
+                    state.markTooShort(base, setAside, fileSize: DistavoState.fileSize(path))
+                    var kept = ProcessResult(status: .tooShort, base: base, message: setAside)
+                    kept.dayModeCheck = dayModeCheck; kept.dayModeNoWords = true
+                    return kept
+                }
             }
             // Which of the user's global terms were really heard (Settings shows "last used", #3584).
             VocabularyUsage.record(terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir)
@@ -1589,6 +1639,16 @@ public enum Pipeline {
               let sourceDate = (try? fm.attributesOfItem(atPath: sourcePath.path))?[.modificationDate] as? Date
         else { return false }
         return wavDate >= sourceDate
+    }
+
+    /// True when a work WAV holds less than its recording: a conversion that a quit or crash ended. Such a file opens
+    /// as 0 s and used to set a whole meeting aside as too short. The converter now renames only a finished file; this
+    /// also heals the ones older versions left. An unknown length proves nothing, so that WAV is reused as before.
+    static func wavIsUnfinished(wavSeconds: Double?, sourceSeconds: Double?) -> Bool {
+        guard let wavSeconds else { return false }
+        if wavSeconds <= 0 { return true }
+        guard let sourceSeconds else { return false }
+        return sourceSeconds - wavSeconds > max(5, sourceSeconds * 0.02)
     }
 }
 

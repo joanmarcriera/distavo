@@ -25,6 +25,19 @@
 // `verdict` is pure. `assess` adds the store and the engine seam (`VoiceRecognition.Embed`); it runs on the
 // engine result BEFORE voices are named, so the labels are still the diariser's. Nothing is stored: the
 // samples computed here live only for the call.
+//
+// THE WORD FLOOR (`DayModeDisposal`, applied in `Pipeline.processOne` after the voices): a KEPT day session gets
+// no note, keeps its recording and is set aside as `.tooshort` (never `.failed`, no notification) when it has
+// under 15 words (`minWordsForNote`, 2026-12-16), or is NEAR-WORDLESS (2026-12-24): under 100 words in all AND
+// under 8 words a minute of the take (`isNearWordless`; an unknown length leaves only the 15-word rule). Neither
+// applies to a session with Quick Notes or a key moment, or with a note already, nor to an ordinary recording.
+// Measured on 92 real day-mode takes of 17-24 December 2026 (counts only): microphone hiss in an empty room sits
+// between the cutter's gate (0.003 RMS) and its ceiling (0.008), about 200 of every 600 s count as "sound", so a
+// 10-minute take is kept every 10 minutes all night (45 in one evening). Loudness cannot separate them: of 58
+// takes with under 5 s over the ceiling, two were real meetings (745 and 955 words) with 0 s over it, so
+// `DaySessionCutter` is unchanged. Words can: the empty-room takes transcribed to 19-57 words in about 600 s (at
+// most 5.7 a minute, invented or stray) and 16 of them still became notes; real sessions had 9 or more words a
+// minute, or 100 or more words.
 
 import Foundation
 
@@ -377,8 +390,28 @@ public enum DayModeDisposal {
     /// went wrong, and the menu then offers to move the recording to the Bin.
     public static let keptWithoutWords = "day mode: nobody spoke in this session; the recording was kept"
     public static let keptWithFewWords = "day mode: only a few words in this session; the recording was kept"
+    /// The stored reason of a take `SpeechGate` set aside before transcription (`day_mode.skip_silent_takes`).
+    public static let keptNoSpeechDetected = "day mode: no speech was detected in this session; the recording was kept"
+    /// The note line when such a take is transcribed after all ("Process now").
+    public static let noSpeechKeptNote = DayModeVoiceCheck.notePrefix + "no speech was detected in this session at first, "
+        + "so Distavo did not check whose voices it holds. The session was kept; delete it yourself if it is not yours."
     /// A day session with fewer words than this gets no note: a summary of seven words is invented text.
     public static let minWordsForNote = 15
+    /// "Near-wordless" (the header's rule): under this many words AND under `nearWordlessWordsPerMinute`.
+    public static let nearWordlessWords = 100
+    public static let nearWordlessWordsPerMinute = 8.0
+
+    /// Whether a session of `words` words over `seconds` of take is an empty room. An unknown length says nothing:
+    /// only `minWordsForNote` applies then.
+    public static func isNearWordless(words: Int, seconds: Double?) -> Bool {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return false }
+        return words < nearWordlessWords && Double(words) * 60 < nearWordlessWordsPerMinute * seconds
+    }
+
+    /// The reason on a session set aside by that rule, and its activity-log line: numbers only.
+    public static func keptNearWordless(words: Int, seconds: Double) -> String {
+        "day mode: \(words) words in \(Int(seconds.rounded())) s, almost no talk; the recording was kept"
+    }
 
 }
 

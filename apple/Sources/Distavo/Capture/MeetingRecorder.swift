@@ -370,53 +370,17 @@ final class MeetingRecorder {
     var onFinalizeFailed: ((URL) -> Void)?
 
     /// Balance mic vs system-audio loudness and move `part` to its final
-    /// name. If balancing fails, deliver the raw recording — never lose a
-    /// meeting to post-processing. Returns whether the recording now exists under `url`.
+    /// name (`TakePublish`). Returns whether the recording now exists under `url`.
     @discardableResult
     private static func finalize(part: URL, to url: URL) -> Bool {
-        do {
-            try StereoBalancer.balance(from: part, to: url)
-            // A long silent tail (after an auto-stop) is cut so Whisper has nothing to invent over (#2677).
-            // Best effort: on any failure the balanced recording stays exactly as it is.
-            _ = try? TrailingSilence.trim(url)
-            return true
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            do {
-                try FileManager.default.moveItem(at: part, to: url)
-                return true
-            } catch {
-                return false   // the audio is still in `part` (recovered at the next launch)
-            }
-        }
+        TakePublish.publish(part: part, to: url)
     }
 
-    /// Startup recovery: a crash mid-recording or mid-finalise leaves a
-    /// `.wav.part` behind. Finalise it now so the pipeline picks it up.
-    /// Returns the recovered final URLs.
-    static func recoverOrphanedRecordings(in folder: URL) -> [URL] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return [] }
-        var recovered: [URL] = []
-        for name in names where name.hasSuffix(".wav.part") {
-            let part = folder.appendingPathComponent(name)
-            let url = part.deletingPathExtension()
-            // Never delete the larger file: a crash mid-finalise can leave a
-            // truncated .wav beside the complete .part (OrphanPartRecovery).
-            switch OrphanPartRecovery.decide(wavSize: DistavoState.fileSize(url),
-                                             partSize: DistavoState.fileSize(part)) {
-            case .keepBoth:
-                continue
-            case .discardPart:
-                try? fm.removeItem(at: part)
-                continue
-            case .promotePart:
-                try? fm.removeItem(at: url)   // the smaller, truncated .wav (if any)
-            }
-            finalize(part: part, to: url)
-            if fm.fileExists(atPath: url.path) { recovered.append(url) }
-        }
-        return recovered
+    /// Startup recovery: a crash mid-recording or mid-finalise leaves a `.wav.part` behind. Finalise it now so
+    /// the pipeline picks it up. What is left alone, and why, is `OrphanPartRecovery.sweep`; whether this may run
+    /// at all is `StartupRecovery`.
+    static func recoverOrphanedRecordings(_ found: OrphanPartRecovery.Found) -> OrphanPartRecovery.Sweep {
+        OrphanPartRecovery.sweep(found) { part, url in _ = finalize(part: part, to: url) }
     }
 
     private func teardown() {

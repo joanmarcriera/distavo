@@ -31,6 +31,13 @@ final class LiveAssistModel: ObservableObject {
     /// How many of the newest lines the panel holds (the whole call stays in the controller's log).
     static let shownLines = 300
 
+    /// What an explicit Copy click asks for.
+    enum Copy: Equatable { case wholeCall, lastMinutes(Int), catchUp, answer }
+    /// A short answer to a Copy click, on the control that was pressed.
+    struct CopyFeedback: Equatable { let what: Copy; let done: Bool }
+    /// Where the panel is to scroll; `id` nil = the newest line. `count` makes two equal requests differ.
+    struct ScrollRequest: Equatable { let id: String?; let count: Int }
+
     @Published var isActive = false
     @Published var isLive = false
     /// Why live assist does not run, or what went wrong; nil = nothing to say.
@@ -42,8 +49,28 @@ final class LiveAssistModel: ObservableObject {
     @Published var canPause = false
     @Published var paused = false { didSet { if paused != oldValue { onPauseChanged?(paused) } } }
     @Published private(set) var rows: [Row] = []
+
+    // Find, follow and copy (docs/live-assist.md, "The panel"). The query and the text live in memory only.
+    @Published var query = "" { didSet { if query != oldValue { queryChanged() } } }
+    @Published private(set) var results = LiveSearchResults()
+    /// The hit a jump went to; nil until Return or next/previous.
+    @Published private(set) var currentHit: LiveSearchHit?
+    @Published private(set) var follow = LiveFollowState()
+    @Published private(set) var scrollRequest: ScrollRequest?
+    /// Live text skipped audio or fell behind lately (`LiveBehindNotice`).
+    @Published var behind = false
+    @Published private(set) var copyFeedback: CopyFeedback?
+    /// The call as last shown: what a search reads (all of it, not only the shown rows).
+    private var feed = LiveAssistFeed()
+    private var day: LiveDayTimeline?
+    /// Non-nil = the rows are the ones around this hit, not the newest.
+    private var jumpTarget: LiveSearchHit?
+    private var scrolls = 0
+    private var copies = 0
     /// A day recording's session: the text may start long after the day did, and the panel says so.
     @Published var dayScope = false
+    /// The day's model is released because nobody is talking (`DayLiveSleep`): the panel says so.
+    @Published var asleep = false
     /// Switched on while the recording was already running: the panel says the text starts now.
     @Published var startedLate = false
 
@@ -62,6 +89,8 @@ final class LiveAssistModel: ObservableObject {
     @Published var askBusy = false
     @Published var question = ""
     @Published var answer: String?
+    /// The answer is one (not a failure message), so it has a Copy button.
+    @Published var answerCopyable = false
     /// "Busy" / "Waiting…" for a request that was not sent right away.
     @Published var requestNote: String?
 
@@ -84,7 +113,9 @@ final class LiveAssistModel: ObservableObject {
     var onPeople: (() -> Void)?
     var onPauseChanged: ((Bool) -> Void)?
     var onDismissCard: ((String) -> Void)?
-    var onCatchUp: (() -> Void)?
+    /// nil = the stretch in Settings.
+    var onCatchUp: ((Int?) -> Void)?
+    var onCopy: ((Copy) -> Void)?
     var onAsk: ((String) -> Void)?
     var onOpenCardsFolder: (() -> Void)?
 
@@ -107,7 +138,10 @@ final class LiveAssistModel: ObservableObject {
     func reset() {
         isActive = false; isLive = false; notice = nil; needsModel = false
         status = nil; canPause = false; paused = false
-        rows = []; dayScope = false; startedLate = false; cueCardsOn = false; cards = []; cardsNote = nil
+        feed = LiveAssistFeed(); day = nil; jumpTarget = nil; follow = LiveFollowState()
+        query = ""; results = LiveSearchResults(); currentHit = nil; scrollRequest = nil
+        behind = false; copyFeedback = nil; answerCopyable = false
+        rows = []; dayScope = false; asleep = false; startedLate = false; cueCardsOn = false; cards = []; cardsNote = nil
         catchUpOn = false; askOn = false; modelReason = nil; catchUpBusy = false; catchUpLines = []
         catchUpMessage = nil; askBusy = false; question = ""; answer = nil; requestNote = nil
         openQuestionOn = false; openQuestion = nil; talkBalanceOn = false; talkBalance = nil; talkBalanceOver = false
@@ -115,16 +149,101 @@ final class LiveAssistModel: ObservableObject {
     }
 
     func show(_ feed: LiveAssistFeed, day: LiveDayTimeline? = nil) {
+        self.feed = feed
+        self.day = day
+        refreshResults()
+        refreshRows()
+    }
+
+    /// The newest lines, or the ones around the hit a jump went to.
+    private func refreshRows() {
         // In one room a line has no name (`who` empty), and a divider says where that changes (`LiveRoomMode`).
-        rows = feed.room.items(feed.tail(Self.shownLines), day: day).map { item in
+        let items = jumpTarget.map {
+            LiveTranscriptSearch.excerpt(around: $0.id, at: $0.start, lines: feed.log.lines, room: feed.room, day: day)
+        } ?? feed.room.items(follow.shown(feed.log.lines, newest: Self.shownLines), day: day)
+        rows = items.map { item in
             switch item {
             case .line(let l, let named):
-                let who = !named ? "" : l.side == .me ? "me" : l.side == .them ? "them" : "?"
-                return .line(Line(id: "\(l.side.rawValue)-\(l.start)", time: LiveTime.label(l.start),
-                                  who: who, text: l.text, tentative: feed.isTentative(l)))
+                return .line(Line(id: l.rowID, time: LiveTime.label(l.start),
+                                  who: LiveSpeakerWord.word(l.side, named: named), text: l.text,
+                                  tentative: feed.isTentative(l)))
             case .meeting(let d): return .divider(id: "meeting-\(d.at)", label: d.label)
             case .mode(let c): return .divider(id: "mode-\(c.at)-\(c.isRoom)", label: c.label)
             }
+        }
+    }
+
+    // MARK: Find and follow
+
+    private func refreshResults() {
+        // With no query nothing is searched.
+        let room = feed.room
+        let new = query.isEmpty ? LiveSearchResults()
+            : LiveTranscriptSearch.search(query, lines: feed.log.lines, named: { !room.isRoom(at: $0.start) })
+        if new != results { results = new }
+    }
+
+    private func queryChanged() {
+        currentHit = nil
+        refreshResults()
+        if follow.isJumped, LiveTranscriptSearch.words(query).isEmpty { latest() }
+    }
+
+    /// +1 = the next older match (the first press goes to the newest), -1 = newer.
+    func step(_ delta: Int) {
+        guard let hit = LiveTranscriptSearch.step(results.hits, from: currentHit, by: delta) else { return }
+        currentHit = hit
+        jumpTarget = hit
+        follow.jumped()
+        refreshRows()
+        scroll(to: hit.id)
+    }
+
+    /// Escape, or the field's clear button.
+    func clearSearch() { query = "" }
+
+    /// Back to the newest line.
+    func latest() {
+        jumpTarget = nil
+        currentHit = nil
+        follow.latest()
+        refreshRows()
+        scroll(to: nil)
+    }
+
+    func scrolled(atBottom: Bool, movedUp: Bool) {
+        var new = follow
+        new.scrolled(atBottom: atBottom, movedUp: movedUp, lines: feed.log.lines, newest: Self.shownLines)
+        guard new != follow else { return }
+        let held = follow.heldFrom != nil
+        follow = new
+        // Back at the bottom after reading up: the rows that piled up above go, and the newest stays in view.
+        if held, new.isFollowing, rows.count > Self.shownLines {
+            refreshRows()
+            scroll(to: nil)
+        }
+    }
+
+    func finalLinesArrived(_ count: Int) {
+        var new = follow
+        new.finalLinesArrived(count)
+        if new != follow { follow = new }
+    }
+
+    private func scroll(to id: String?) {
+        scrolls += 1
+        scrollRequest = ScrollRequest(id: id, count: scrolls)
+    }
+
+    // MARK: Copy
+
+    func showCopied(_ what: Copy, done: Bool) {
+        copies += 1
+        let mine = copies
+        copyFeedback = CopyFeedback(what: what, done: done)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if let self, self.copies == mine { self.copyFeedback = nil }
         }
     }
 
@@ -140,13 +259,13 @@ final class LiveAssistModel: ObservableObject {
     func show(_ outcome: LiveAskOutcome) {
         askBusy = false
         switch outcome {
-        case .answer(let text, _): answer = text
-        case .notSaid: answer = LiveAsk.notSaidPhrase
-        case .failed(let why): answer = why
+        case .answer(let text, _): answer = text; answerCopyable = true
+        case .notSaid: answer = LiveAsk.notSaidPhrase; answerCopyable = true
+        case .failed(let why): answer = why; answerCopyable = false
         }
     }
 
-    func catchUp() { guard canRequest else { return }; onCatchUp?() }
+    func catchUp(minutes: Int? = nil) { guard canRequest else { return }; onCatchUp?(minutes) }
 
     func ask() {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)

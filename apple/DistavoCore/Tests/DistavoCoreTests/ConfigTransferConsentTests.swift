@@ -61,6 +61,34 @@ final class ConfigTransferConsentTests: XCTestCase {
         XCTAssertFalse(ids(p).contains("compact_recordings_after_note"))
     }
 
+    // MARK: Removing transcription copies deletes files on its own
+
+    func testAFileThatSwitchesOnRemovingTranscriptionCopiesNeedsATick() throws {
+        let theirs = cfg { $0.storage.removeWorkWavs = true }
+        let p = try preview(theirs, into: cfg())
+        XCTAssertFalse(p.proposed.storage.removeWorkWavs)
+        XCTAssertTrue(ids(p).contains("storage.remove_work_wavs"), "\(ids(p))")
+        let ticked = try preview(theirs, into: cfg(), consent: ["storage.remove_work_wavs"])
+        XCTAssertTrue(ticked.proposed.storage.removeWorkWavs)
+        // Switching it off is never asked.
+        let off = try preview(cfg(), into: theirs)
+        XCTAssertFalse(off.proposed.storage.removeWorkWavs)
+        XCTAssertFalse(ids(off).contains("storage.remove_work_wavs"))
+    }
+
+    /// Like a longer `min_recording_seconds`, it sets recordings aside without a note: a file may not switch it on.
+    func testSkippingSilentDayTakesNeedsATick() throws {
+        let theirs = cfg { $0.dayMode.skipSilentTakes = true }
+        let p = try preview(theirs, into: cfg())
+        XCTAssertFalse(p.proposed.dayMode.skipSilentTakes)
+        XCTAssertEqual(ids(p), ["day_mode.skip_silent_takes"])
+        let ticked = try preview(theirs, into: cfg(), consent: ["day_mode.skip_silent_takes"])
+        XCTAssertTrue(ticked.proposed.dayMode.skipSilentTakes)
+        // Switching it off is always fine.
+        let off = try preview(cfg(), into: theirs)
+        XCTAssertFalse(off.proposed.dayMode.skipSilentTakes)
+    }
+
     // MARK: M2 global shortcuts are a per-Mac habit
 
     func testGlobalShortcutsFromAFileAreNeverImported() throws {

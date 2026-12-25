@@ -473,6 +473,9 @@ public struct Config: Codable, Equatable {
     /// The day cockpit (docs/day-board.md): piece 1 is the day board window. Off for any config predating it
     /// and for fresh installs; see `CockpitConfig`.
     public var cockpit: CockpitConfig
+    /// What Distavo may remove from its own work folder. Off for any config predating it and for fresh
+    /// installs; see `StorageConfig`.
+    public var storage: StorageConfig
 
     enum CodingKeys: String, CodingKey {
         case watchIntervalSeconds = "watch_interval_seconds"
@@ -499,6 +502,7 @@ public struct Config: Codable, Equatable {
         case dayMode = "day_mode"
         case liveAssist = "live_assist"
         case cockpit
+        case storage
     }
 
     public init(watchIntervalSeconds: Int = 20,
@@ -528,7 +532,8 @@ public struct Config: Codable, Equatable {
                 salesExport: SalesExportConfig = .init(),
                 dayMode: DayModeConfig = .init(),
                 liveAssist: LiveAssistConfig = .init(),
-                cockpit: CockpitConfig = .init()) {
+                cockpit: CockpitConfig = .init(),
+                storage: StorageConfig = .init()) {
         self.watchIntervalSeconds = watchIntervalSeconds
         self.watchEnabled = watchEnabled
         self.recordingsDir = recordingsDir; self.notesDir = notesDir; self.workDir = workDir
@@ -553,6 +558,7 @@ public struct Config: Codable, Equatable {
         self.dayMode = dayMode
         self.liveAssist = liveAssist
         self.cockpit = cockpit
+        self.storage = storage
     }
 
     public init(from decoder: Decoder) throws {
@@ -583,6 +589,7 @@ public struct Config: Codable, Equatable {
         dayMode = (try? c.decodeIfPresent(DayModeConfig.self, forKey: .dayMode)).flatMap { $0 } ?? d.dayMode
         liveAssist = (try? c.decodeIfPresent(LiveAssistConfig.self, forKey: .liveAssist)).flatMap { $0 } ?? d.liveAssist
         cockpit = (try? c.decodeIfPresent(CockpitConfig.self, forKey: .cockpit)).flatMap { $0 } ?? d.cockpit
+        storage = (try? c.decodeIfPresent(StorageConfig.self, forKey: .storage)).flatMap { $0 } ?? d.storage
         // `when_done` (an array); unknown entries are dropped rather than
         // failing the whole config. A config predating it falls back to the
         // legacy `open_when_done` scalar, migrated 1:1; either absent leaves `[]`.

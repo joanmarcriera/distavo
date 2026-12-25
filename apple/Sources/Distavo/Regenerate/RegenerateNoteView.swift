@@ -62,7 +62,7 @@ struct RegenerateNoteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Regenerate “\(note.title)”").font(.headline).lineLimit(2)
+                Text(verbatim: "Regenerate “\(note.title)”").font(.headline).lineLimit(2)
                 Text("\(note.base).md").font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }

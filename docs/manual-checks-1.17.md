@@ -250,7 +250,7 @@ Needs a launched build (any edition) with a real recording; the panel, focus and
 4. Stop. The panel closes; the sidecar stays. When the note is written it contains a `## Highlights` section directly after `# Meeting notes`, one bullet per typed line (flagged ones start with a star), ideally with what the meeting said about each. Repeat with a model that ignores instructions (or Apple's on-device model): the section must still appear with the lines verbatim and their mm:ss.
 5. **Regenerate Note…** on that note keeps the Highlights (the sidecar is reused).
 6. **Stop and delete recording** after typing a note: `<base>.scratchpad.json` is gone and the panel closes.
-7. Crash recovery: type a note, `kill -9` Distavo mid-recording, relaunch. The `.wav.part` is recovered to `<name>.wav` and the note it produces carries the Highlights.
+7. Crash recovery: type a note, `kill -9` Distavo mid-recording, relaunch. The `.wav.part` is recovered to `<name>.wav` and the note it produces carries the Highlights. A relaunch within 2 minutes of the crash leaves it for 3 minutes first (the log says so).
 8. A recording with no notes typed: no sidecar, no Highlights section, summary prompt unchanged.
 9. On-device (Apple) model with 20 long lines: the note still generates (lines are capped at 20 lines / 140 chars / 800 chars total).
 
@@ -941,3 +941,83 @@ folder) without the model, with live assist on.
    restarting, with times counted from the start of the recording.
 6. Press it while a note is being transcribed: "Waiting for the current transcription to finish..." until it ends.
 7. Day recording: install from the panel; text appears, and the next take keeps it.
+
+## A second Distavo leaves a running recording alone (instance lock)
+
+`<work folder>/instance.lock` is held by the first Distavo on a data folder; a recording written to in the last
+120 s is left alone whoever holds it (`InstanceLock`, `StartupRecovery`, `OrphanPartRecovery`). Only what was
+unfinished when this instance first had the folder is ever recovered, and only if nothing has written to it since:
+a take that a build without the lock was still recording then is picked up at a later launch, not by this one.
+A `.part` that somebody else already turned into its `.wav` never costs that `.wav` (`TakePublish`).
+
+Checked on 2026-12-24 with two Debug copies on one invented test home, recording from a tape (no microphone):
+while the first recorded, the second logged "unfinished recordings are left alone", refused to start and did not
+touch the running `.part`; after the first quit, the second recovered an old `.part` within a minute and a fresh one
+3 minutes later.
+
+By hand:
+
+1. With Distavo open, open a second build on the same data folder and press Record: a notification "Another Distavo
+   is running", nothing recorded. The notification is shown once per press; an automatic start (schedule) is
+   throttled.
+2. Quit the first one: within a minute the second can record.
+3. Not covered, do not rely on it: a Distavo from before the lock, or the App Store edition beside the Direct one
+   (its own container, so its own lock), is protected only by the 120 s rule. A take it holds back with the
+   speakers question or the day map open for more than 2 minutes is no longer "being written".
+
+## Transcription copies (work folder cleanup)
+
+Never verified in a running app. On a copy of the data (`DISTAVO_TEST_HOME`):
+
+1. Settings > General > Transcription copies shows the number and size of the copies, and "Free X GB" only when
+   something can go.
+2. Press it: the removed copies are gone from `work/`, the recordings and notes are untouched, the log has one line
+   with numbers only, and the caption still says how many were kept and why.
+3. "Process a recording with…" on a recording whose copy was removed converts it again.
+4. Switch "Remove transcription copies after a day" on, Save, and let a scan pass run: copies over a day old of
+   finished recordings go; nothing else does.
+## Empty rooms (`day_mode.skip_silent_takes`)
+
+Never run inside the app. Direct edition; day mode allowed, the voice model on the Mac (Recognise remembered voices
+used once). Settings, Recording, Day mode: "Do not transcribe takes in which nobody speaks".
+
+1. Leave a day recording in an empty, quiet room for 20 minutes. Each take has one log line "Day mode speech check:
+   no speech (...); kept, not transcribed", no note and no notification; the recording is on disk and the menu lists
+   it with the too-short recordings.
+2. The same with "Delete sessions in which my voice is not heard" on: the recording is still on disk.
+3. "Process now" on one of them: it is transcribed. It is set aside again for too few words, or gets a note that says
+   the voices were not checked; the recording stays.
+   Before that: change any setting and save it. None of the set-aside takes is transcribed.
+4. Say two or three sentences in an otherwise quiet take: it is transcribed. A take with Quick Notes or a key moment
+   is transcribed even when silent.
+5. A real day with the option on: no take that held a conversation appears among the set-aside ones.
+6. On a Mac without the voice model: takes are transcribed as before and nothing is downloaded by this option.
+## Live Assist: find, Latest, copy, behind (2026-12-24)
+
+Seen on 24 Dec 2026 on a Debug copy with an invented test home and generated speech (`docs/live-assist.md`,
+"Testing on a copy"), read and pressed through the accessibility API: the hit count, a jump to a line beyond the
+shown 300 and its highlight, "Latest (8 new)" after scrolling up and the way back, following past 300 lines,
+Copy of the last minute, the whole call, a catch-up and an answer (the general clipboard untouched, being on a test
+home), Catch me up for the last minute and
+Ask against a fake local server, and the behind line when the model's load outran the 10 s ring. No key or mouse
+event was posted and no real call was used. Still to check by hand, on a signed build in a real call:
+
+1. Escape in the find field empties it and does NOT close the panel. Return goes to the newest hit, Return again
+   to the one before.
+2. Typing in the find field leaves the call window in front, and the call keeps its sound and microphone.
+3. Copy, then paste on an iPhone or another Mac signed in to the same account: the copied text is not there.
+4. Scroll up with the trackpad during a call: the text stays where it is while new lines arrive, "Latest (n new)"
+   counts them. Do it again after more than 300 lines: the text must still not move. Then scroll to the bottom:
+   it follows again and "Latest" goes.
+5. One room (nothing playing on the Mac, people around the laptop): copied lines and highlighted lines carry no
+   "me" or "them", and searching "them" or "me" finds only spoken words ("them", "themselves", "meeting"), never
+   a line because of who said it.
+6. A diacritic and case check with real speech in Spanish names: "nunez" finds "Nuñez".
+7. Behind: with the Mac heavily loaded, the line appears, the recording has no gap, and the line goes a minute
+   after the text caught up.
+8. A day recording: find reaches an earlier meeting of the day, "This Meeting" and "Last 5 Minutes" copy only
+   since the last divider.
+9. The smallest panel with cue cards, the talk balance, a pinned question, a catch-up and an answer all showing:
+   the find row and the text stay usable.
+10. A real model: Catch me up on the last 1 and 10 minutes says different things.
+

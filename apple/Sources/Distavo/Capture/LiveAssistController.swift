@@ -15,7 +15,10 @@ import DistavoEmbedded
 /// dividers, Catch me up and Ask, the cue-card cooldowns and the coach belong to the session; the audio side (ring,
 /// resampler, transcriber) is an `Attachment` that comes and goes: with the call and the panel (`DayLiveActivity`,
 /// `dayTick`) and with every take (`detachTake`, then `begin` with the next recorder). A take end never ends the
-/// session; `endDay` and every `end` do.
+/// session; `endDay` and every `end` do. While only the open panel keeps it running and nothing is said, the model
+/// sleeps (`DayLiveSleep`, on the session so it outlasts a take): the attachment is released through the same
+/// `detach`, the text stays, the panel says so, and sound, a call or the owner attach it again. Day sessions only:
+/// an ordinary recording never consults it.
 ///
 /// Audio path (docs/live-transcript-spike.md, "Where the tap goes"): `MeetingRecorder.writeMixed` copies each
 /// mixed buffer into a `LiveAudioRing` (the producer never waits and never allocates; a full or busy ring drops
@@ -55,10 +58,19 @@ final class LiveAssistController {
     private var gate = LiveRequestGate<LiveRequest>()
     private var waitTimer: Timer?
     private var coachTimer: Timer?
+    private var lagTimer: Timer?
+    /// Where an explicit Copy goes. On a test home (which only a Debug build honours: `Config.homeDir`), a pasteboard
+    /// of its own, so checking the panel never overwrites what the owner has on the clipboard. No `#if DEBUG` here:
+    /// the app target's compilation conditions do not define DEBUG, so that branch was compiled out and a test run
+    /// overwrote the real clipboard (2026-12-25).
+    private var pasteboard: NSPasteboard {
+        if LiveTestAudio.isTestHome { return NSPasteboard(name: NSPasteboard.Name("uk.co.riera.distavo.test-copy")) }
+        return .general
+    }
     private let quickNotePoints: () -> [String]
     private let onPointsHeard: (Set<String>) -> Void
 
-    private enum LiveRequest { case catchUp, ask(String) }
+    private enum LiveRequest { case catchUp(Int?), ask(String) }   // nil minutes = the setting
 
     /// The audio side of a session: one recorder, one ring, one loaded model.
     private final class Attachment {
@@ -69,6 +81,7 @@ final class LiveAssistController {
         var transcriber: LiveTranscriber?
         var updates: Task<Void, Never>?
         let stopFlag = LiveFlag()
+        var behind = LiveBehindNotice()   // per attachment: its counters start at zero
         init(pipe: LiveAudioPipe, offset: Double) { self.pipe = pipe; self.offset = offset }
         var seconds: Double { offset + pipe.seconds }
     }
@@ -81,6 +94,8 @@ final class LiveAssistController {
         /// Non-nil = the session of a day recording.
         var day: LiveDayTimeline?
         var activity = DayLiveActivity()
+        /// The model released because nobody is talking (day sessions only).
+        var sleep = DayLiveSleep()
         /// Cue cards read and the model route checked (once, when live assist first becomes active).
         var prepared = false
         /// The model could not start: not tried again until the panel is closed and no call is on.
@@ -114,7 +129,8 @@ final class LiveAssistController {
         self.log = log
         model.onPauseChanged = { [weak self] paused in self?.session?.attachment?.pipe.paused = paused }
         model.onDismissCard = { [weak self] id in self?.dismissCard(id) }
-        model.onCatchUp = { [weak self] in self?.submit(.catchUp) }
+        model.onCatchUp = { [weak self] minutes in self?.submit(.catchUp(minutes)) }
+        model.onCopy = { [weak self] what in self?.copy(what) }
         model.onAsk = { [weak self] q in self?.submit(.ask(q)) }
         model.onOpenCardsFolder = { [weak self] in self?.openCardsFolder() }
         LiveModelInstaller.shared.onInstalled = { [weak self] in self?.modelInstalled() }
@@ -202,7 +218,8 @@ final class LiveAssistController {
         let recorder = s.recorder as? MeetingRecorder
         let retry = LiveModelInstall.retry(blockedOnModel: s.blockedOnModel,
                                            modelPresent: EmbeddedModelStore.isParakeetOnDisk,
-                                           isDaySession: s.day != nil, dayActive: s.activity.isActive,
+                                           isDaySession: s.day != nil,
+                                           dayActive: s.activity.isActive && !s.sleep.isAsleep,
                                            recording: recorder?.isRecording == true,
                                            attached: s.attachment != nil)
         guard retry != .nothing else { return }
@@ -270,18 +287,45 @@ final class LiveAssistController {
         s.recorder = recorder
         s.points = PointsTracker(points: [])   // each take has its own Quick Notes
         s.pointsShown = []
-        if s.activity.isActive { attach(s) }
+        if s.activity.isActive, !s.sleep.isAsleep { attach(s) }   // a take change wakes nothing
     }
 
     /// Once a second while a day take records: load the model while the panel is open or a call is on, release it
-    /// a minute after both stopped.
-    func dayTick(callActive: Bool?) {
+    /// a minute after both stopped, or while the panel alone keeps it and the room is silent. `levels` are the
+    /// recorder's of this second, `quietLimits` the day cutter's.
+    func dayTick(callActive: Bool?, levels: (mic: Float, system: Float), quietLimits: (mic: Float, system: Float)) {
         guard let s = session, s.day != nil else { return }
-        let active = s.activity.observe(now: ProcessInfo.processInfo.systemUptime, panelOpen: panel.isOpen,
-                                        callActive: callActive)
-        if !active {
-            s.held = false
-            if s.attachment != nil { detach(s) }
+        let now = ProcessInfo.processInfo.systemUptime
+        let active = s.activity.observe(now: now, panelOpen: panel.isOpen, callActive: callActive)
+        let listening = s.attachment?.transcriber != nil && model.isLive && !s.held && !model.paused
+        let event = s.sleep.observe(now: now, active: active, panelOpen: panel.isOpen, callActive: callActive,
+                                    listening: listening, mic: levels.mic, system: levels.system,
+                                    micLimit: quietLimits.mic, systemLimit: quietLimits.system)
+        applyDayState(s, after: event)
+    }
+
+    /// The owner wants text now (the panel opened, Catch me up, Ask): wake the model without waiting for a tick.
+    private func wakeDay(_ s: Session) {
+        guard s.day != nil else { return }
+        let event = s.sleep.wake()
+        _ = s.activity.observe(now: ProcessInfo.processInfo.systemUptime, panelOpen: panel.isOpen, callActive: nil)
+        applyDayState(s, after: event)
+    }
+
+    /// Attach or release the model to match the two day rules; one numbers-only log line when it falls asleep or
+    /// wakes.
+    private func applyDayState(_ s: Session, after event: DayLiveSleep.Event) {
+        let active = s.activity.isActive
+        if !active { s.held = false }
+        if model.asleep != s.sleep.isAsleep { model.asleep = s.sleep.isAsleep }
+        if case .woke(let why) = event { log("Live assist woke (\(why.rawValue))") }
+        if !active || s.sleep.isAsleep {
+            if case .slept(let silentFor, let wait) = event {
+                detach(s, saying: "Live assist asleep after \(Int(silentFor)) s without a word, "
+                    + "sound can wake it after \(Int(wait)) s")
+            } else {
+                detach(s)
+            }
         } else if s.attachment == nil, !s.held, #available(macOS 14.4, *) {
             attach(s)
         }
@@ -359,6 +403,7 @@ final class LiveAssistController {
     func end(discard: Bool) {
         waitTimer?.invalidate(); waitTimer = nil
         coachTimer?.invalidate(); coachTimer = nil
+        stopLagWatch()
         onPointsHeard([])
         gate.reset()
         panel.close()   // also with no session: "starts with the next recording" must not outlive the take
@@ -388,11 +433,12 @@ final class LiveAssistController {
     }
 
     /// A day session lets its model go; the text stays.
-    private func detach(_ s: Session) {
+    private func detach(_ s: Session, saying: String = "Live assist released the model") {
         guard let a = s.attachment else { return }
         s.attachment = nil
-        release(a, of: s, saying: "Live assist released the model")
+        release(a, of: s, saying: saying)
         coachTimer?.invalidate(); coachTimer = nil
+        stopLagWatch()
         s.feed.detach()
         model.status = nil
         model.isLive = false
@@ -412,7 +458,7 @@ final class LiveAssistController {
         }
         panel.show(model: model)
         // Opened in a day: the model loads now, not at the next tick. An unreadable call signal does not matter here.
-        if session?.day != nil { dayTick(callActive: nil) }
+        if let s = session { wakeDay(s) }
     }
 
     // MARK: Test hook (docs/live-assist.md, "Testing on a copy")
@@ -434,6 +480,8 @@ final class LiveAssistController {
         s.attachment = a
         model.canPause = true
         model.notice = "Test audio: \(url.lastPathComponent)"
+        // `DISTAVO_TEST_LIVE_QUERY`: what to find. A field cannot be typed in without taking the keyboard.
+        if LiveTestAudio.isTestHome { model.query = ProcessInfo.processInfo.environment["DISTAVO_TEST_LIVE_QUERY"] ?? "" }
         startTranscriber(s, a, sides: mono ? [.mixed] : [.microphone, .system])
         panel.show(model: model)
         prepare(s)
@@ -472,6 +520,7 @@ final class LiveAssistController {
                 self.model.status = nil
                 self.model.isLive = true
                 self.startCoach(s)   // only once live text really runs: never while loading, blocked or failed
+                self.startLagWatch(session: id, attachment: attachment)
                 a.updates = Task { [weak self] in
                     for await update in t.updates { self?.apply(update, session: id, attachment: attachment) }
                     self?.transcriberEnded(session: id, attachment: attachment, stats: t.stats)
@@ -485,7 +534,9 @@ final class LiveAssistController {
 
     private func apply(_ update: LiveTextUpdate, session id: UUID, attachment: UUID) {
         guard let (s, a) = current(id, attachment) else { return }
+        if s.day != nil, update.hasWords { s.sleep.heardWord() }
         let newlyFinal = s.feed.apply(a.offset == 0 ? update : update.shifted(by: a.offset), now: a.seconds)
+        model.finalLinesArrived(newlyFinal.count)
         logRoomChange(s)
         if s.config.liveAssist.pointsToCoverOn { for line in newlyFinal { s.points.add(line) } }
         if var matcher = s.matcher {
@@ -536,8 +587,31 @@ final class LiveAssistController {
     /// recorder's live sink so the recorder stops copying into the ring.
     private func stopLiveAudio(_ s: Session) {
         stopCoach()
+        stopLagWatch()
         s.attachment?.pipe.stop()
         if #available(macOS 14.4, *) { (s.recorder as? MeetingRecorder)?.setLiveSink(nil) }
+    }
+
+    // MARK: Behind
+
+    /// Once a second while live text runs: whether it lost audio lately or stopped decoding (`LiveBehindNotice`).
+    private func startLagWatch(session id: UUID, attachment: UUID) {
+        stopLagWatch()
+        lagTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let (_, a) = self.current(id, attachment), let t = a.transcriber else { return }
+                let stats = t.stats
+                let behind = a.behind.observe(lostSeconds: a.pipe.droppedSeconds + stats.skippedSeconds,
+                                              now: ProcessInfo.processInfo.systemUptime,
+                                              decodes: stats.decodes, heardSeconds: a.pipe.seconds)
+                if behind != self.model.behind { self.model.behind = behind }
+            }
+        }
+    }
+
+    private func stopLagWatch() {
+        lagTimer?.invalidate(); lagTimer = nil
+        if model.behind { model.behind = false }
     }
 
     // MARK: Live coach (open question, talk balance, points to cover)
@@ -641,6 +715,35 @@ final class LiveAssistController {
         }
     }
 
+    // MARK: Copy
+
+    /// The recording's clock for "the last N minutes".
+    private func clock(_ s: Session) -> Double {
+        s.attachment?.seconds ?? s.day?.seconds(for: Date()) ?? (s.currentLog.lastEnd ?? 0)
+    }
+
+    /// The Copy buttons: an owner's click, to this Mac's clipboard only (`.currentHostOnly` keeps it from Universal
+    /// Clipboard). Nothing of it is logged. (The panel's text is also selectable: a Cmd-C on a selection is the
+    /// system's own copy and carries no such mark.)
+    private func copy(_ what: LiveAssistModel.Copy) {
+        let text: String
+        switch what {
+        case .wholeCall:
+            guard let s = session else { return }
+            text = LiveTranscriptCopy.text(s.currentLog.lines, room: s.feed.room)
+        case .lastMinutes(let minutes):
+            guard let s = session else { return }
+            text = LiveTranscriptCopy.text(s.currentLog, room: s.feed.room, lastMinutes: minutes, now: clock(s))
+        case .catchUp:
+            text = LiveTranscriptCopy.bullets(model.catchUpLines)
+        case .answer:
+            text = model.answerCopyable ? model.answer ?? "" : ""
+        }
+        guard !text.isEmpty else { model.showCopied(what, done: false); return }
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        model.showCopied(what, done: pasteboard.setString(text, forType: .string))
+    }
+
     // MARK: Catch me up and Ask
 
     private func checkModelRoute(_ s: Session) {
@@ -656,7 +759,8 @@ final class LiveAssistController {
     private var pipelineBusy: Bool { AutomationHub.shared.controller?.isScanning ?? false }
 
     private func submit(_ request: LiveRequest) {
-        guard session != nil else { return }
+        guard let s = session else { return }
+        wakeDay(s)
         switch gate.submit(request, outsideBusy: pipelineBusy) {
         case .run: run(request)
         case .queued:
@@ -687,7 +791,7 @@ final class LiveAssistController {
         guard let s = session else { gate.reset(); return }
         let id = s.id
         let config = s.config
-        let now = s.attachment?.seconds ?? s.day?.seconds(for: Date()) ?? (s.currentLog.lastEnd ?? 0)
+        let now = clock(s)
         tickRoom(s, now: now)
         let log = s.feed.promptLog(s.currentLog)
         let room = s.feed.room.isRoom
@@ -704,8 +808,9 @@ final class LiveAssistController {
             switch (resolved, request) {
             case (.unavailable(let why), .catchUp): catchUp = .failed(why)
             case (.unavailable(let why), .ask): ask = .failed(why)
-            case (.model(let m, let ctx), .catchUp):
-                catchUp = await LiveCatchUp.run(log: log, now: now, minutes: config.liveAssist.catchUpMinutes,
+            case (.model(let m, let ctx), .catchUp(let minutes)):
+                catchUp = await LiveCatchUp.run(log: log, now: now,
+                                                minutes: minutes ?? config.liveAssist.catchUpMinutes,
                                                 language: nil, contextSize: ctx, model: m, room: room)
             case (.model(let m, let ctx), .ask(let q)):
                 ask = await LiveAsk.run(question: q, log: log, now: now, language: nil, contextSize: ctx, model: m,
@@ -780,6 +885,9 @@ final class LiveAudioPipe: @unchecked Sendable {
     }
 
     deinit { left.deallocate(); right.deallocate() }
+
+    /// Audio the recorder could not hand over, in seconds.
+    var droppedSeconds: Double { Double(ring.droppedFrames) / rate }
 
     var paused: Bool {
         get { lock.withLock { pausedValue } }

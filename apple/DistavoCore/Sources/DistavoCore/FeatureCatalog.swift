@@ -287,6 +287,11 @@ public enum FeatureCatalog {
                read: { c, _ in FeatureState(isOn: c.compactRecordingsAfterNote) }),
 
         // MARK: Transcription
+        flag("remove-work-wavs", "Remove transcription copies",
+             "After processing, removes the copy of a recording made for transcription once it is a day old and the recording is still there.",
+             .transcription, pane: .general, anchor: "work-wavs",
+             control: "Remove transcription copies after a day",
+             key: "storage.remove_work_wavs", path: \.storage.removeWorkWavs, keywords: ["disk", "space", "size", "wav", "clean"]),
         status("language-packs", "Language packs",
                "Community Whisper models for languages the standard ones handle poorly, used for meetings in that language.",
                .transcription, pane: .transcription, control: "Language packs",
@@ -518,6 +523,12 @@ public enum FeatureCatalog {
                    return FeatureState(isOn: true,
                                        detail: c.dayMode.deleteWithoutMyVoice ? "deletes sessions without my voice" : "keeps every session")
                }),
+        flag("skip-silent-takes", "Skip takes nobody spoke in",
+             "In day mode, a take in which no speech is heard is kept without being transcribed.",
+             .dayTools, editions: [.direct], recorder: true, pane: .recording, anchor: "day-mode",
+             control: "Do not transcribe takes in which nobody speaks",
+             key: "day_mode.skip_silent_takes", path: \.dayMode.skipSilentTakes, requires: "day-mode",
+             keywords: ["empty room", "silence", "voice activity"]),
         flag("day-board", "Day Board", SetupJourney.what(.dayBoard),
              .dayTools, editions: [.direct], pane: .recording, anchor: "day-board", control: "Show the Day Board window",
              key: "cockpit.day_board", path: \.cockpit.dayBoard, keywords: ["cockpit", "today", "objectives", "plan"]),

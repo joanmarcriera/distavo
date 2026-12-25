@@ -39,6 +39,19 @@ final class ProcessingQueueTests: XCTestCase {
         XCTAssertEqual(q.items.map(\.base), ["b"])
     }
 
+    /// The work-copy cleanup must leave anything the queue still has work for.
+    func testUnfinishedBasesAreTheOnesWithWorkAhead() {
+        var q = ProcessingQueue()
+        q.sync(pending: pending(["wait.m4a", "run.m4a", "defer.m4a", "done.m4a", "fail.m4a"]),
+               failed: [], tooShort: [], takenAt: at(0))
+        for b in ["run", "defer", "done", "fail"] { q.begin(base: b, sourcePath: "/rec/\(b).m4a", now: at(1)) }
+        q.finish(result(.deferred, "defer"), now: at(2))
+        q.finish(result(.done, "done"), now: at(2))
+        q.finish(result(.failed, "fail"), now: at(2))
+        q.enqueueRegenerate(base: "again", title: "Again")
+        XCTAssertEqual(q.unfinishedBases, ["wait", "run", "defer", "again"])
+    }
+
     func testEveryStatusTransition() {
         var q = ProcessingQueue()
         let bases = ["done", "skip", "defer", "local", "fail", "short"]

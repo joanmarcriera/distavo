@@ -39,7 +39,7 @@ struct SplitRecordingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Split “\(entry.title)” into two meetings").font(.headline)
+            Text(verbatim: "Split “\(entry.displayTitle)” into two meetings").font(.headline)
             Text("Two new recordings are made from the original and processed into two new notes. The original audio stays where it is, and this note is kept as a backup version.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let result {

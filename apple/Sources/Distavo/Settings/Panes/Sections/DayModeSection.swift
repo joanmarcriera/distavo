@@ -32,6 +32,9 @@ struct DayModeSection: View {
                 Stepper("A session ends after \(model.draft.dayMode.sessionSilenceMinutes) min without sound",
                         value: $model.draft.dayMode.sessionSilenceMinutes, in: DayModeConfig.silenceMinutesRange)
                     .withHelp("When nothing is heard on the microphone or from the Mac for this long, the session is saved and transcribed, and the next one starts with the next sound. A stretch in which nothing was heard is never saved.")
+                Toggle("Do not transcribe takes in which nobody speaks",
+                       isOn: $model.draft.dayMode.skipSilentTakes)
+                    .withHelp("A take in which no speech is heard (an empty room, a fan, hiss) is set aside without being transcribed, so no note is written from invented words. Its recording is always kept, also when the option below is on; Process now transcribes it. A take with Quick Notes or a key moment is always transcribed. It uses the voice model that Recognise remembered voices downloads; without that model every take is transcribed as before.")
                 Toggle("Delete sessions in which my voice is not heard",
                        isOn: $model.draft.dayMode.deleteWithoutMyVoice)
                     .withHelp("So that conversations you were not part of are not kept: when none of the voices in a session is yours, its recording and transcript are deleted for good (not moved to the Bin) and only the time stays in the day log. When Distavo cannot tell (your voice is not remembered, somebody spoke too little, or a voice is neither clearly yours nor clearly somebody else's) the session is kept and its note says why. This is off until you switch it on: while it is off such sessions are kept, each with a line in its note saying it would have been deleted.")

@@ -45,6 +45,10 @@ final class WatcherController: ObservableObject {
     /// How many finished recordings a compaction could certainly convert, when the once-a-launch scan found some and the
     /// owner has not dealt with the suggestion; the menu shows one line for it. Never a dialog.
     @Published var compactionOffer: Int?
+    /// Transcription copies in the work folder as last counted (`WatcherController+WorkWavs`), for Settings.
+    @Published var workWavPlan: WorkWavCleanup.Plan?
+    @Published var workWavBusy = false
+    var lastWorkWavPass: Date?
     /// "Catalan 92%, English 71%" from the last recording the router detected
     /// a language for (Vikunja #2161); survives relaunch via UserDefaults so
     /// Settings can caption the Language picker with it.
@@ -275,6 +279,8 @@ final class WatcherController: ObservableObject {
 
     private func runAfterLaunch() async {
         applySandboxFoldersIfNeeded()
+        // Unfinished recordings, only now: the App Store edition cannot read its folder before the line above.
+        capture.stepStartupRecovery()
         // Which windows a launch opens is decided by `LaunchPlanner` (DistavoCore, `LaunchPlannerTests`), nowhere else.
         // `needsOnboarding` was computed in init, before the key below was written.
         let launch = launchPlan(didOnboard: !needsOnboarding)
@@ -597,6 +603,7 @@ final class WatcherController: ObservableObject {
         if pending.isEmpty {
             if !isPaused { status = "Idle" }
             refreshActivity()
+            await removeWorkWavsAfterPass()   // off unless `storage.remove_work_wavs`; the lock is held
             return
         }
         processingActive = true
@@ -607,6 +614,7 @@ final class WatcherController: ObservableObject {
         if isPaused { status = "Paused" }   // a pause switched on mid-pass must not leave "Last note: …"
         refreshFailedRecordings()
         refreshActivity()
+        await removeWorkWavsAfterPass()
     }
 
     /// Helpers for WatcherController+Queue (it cannot write the private(set) state).
@@ -665,8 +673,11 @@ final class WatcherController: ObservableObject {
                 log(result.message.replacingOccurrences(of: "note written; ", with: "")
                     .replacingOccurrences(of: "recording compacted", with: "Recording compacted"))
             }
+            // A readable name (`NoteEntry.displayTitle`), cleaned of control characters; the log keeps the base.
+            let shownName = NotesLibrary.notificationName(base: result.base, note: result.notePath,
+                                                          workDir: Config.resolvePath(config.workDir))
             notifier.notify(title: "✅ Transcribed & summarised",
-                            body: "\(result.base) — note ready.")
+                            body: "\(shownName) — note ready.")
             exportToVault(result)
             autoExportSalesCall(result)
             refreshPeoplePagesAfterNote()
@@ -875,11 +886,12 @@ final class WatcherController: ObservableObject {
         }
     }
 
-    /// "Process now" clears failed markers so every file gets retried, then scans.
-    func processNow() {
+    /// "Process now" clears failed markers so every file gets retried, then scans. `includingNoSpeech`: false for
+    /// the callers that are not that button, so day takes nobody spoke in stay set aside (`SpeechGate`).
+    func processNow(includingNoSpeech: Bool = true) {
         Task { [weak self] in
             guard let self else { return }
-            self.store()?.retryFailed()
+            self.store()?.retryFailed(includingNoSpeech: includingNoSpeech)
             self.store()?.retryUnreadable()   // an explicit user action revives terminal files too (#5404)
             await self.scanOnce()
         }
@@ -1057,7 +1069,10 @@ final class WatcherController: ObservableObject {
         default:
             status = "Idle"
             log("Regenerate not done: \(base) — \(result.message)")
-            notifier.notify(title: "Note not regenerated", body: "\(base): \(result.message)")
+            // The validator quotes the model's own words ('<phrase>' appears N times): never on a notification
+            // (lock screen, shared screen). The log keeps the full reason.
+            let reason = result.message.replacingOccurrences(of: "'[^']*'", with: "a phrase", options: .regularExpression)
+            notifier.notify(title: "Note not regenerated", body: "\(base): \(reason)")
         }
         refreshActivity()
         return result
@@ -1161,7 +1176,7 @@ final class WatcherController: ObservableObject {
         persist(backup: false)
         if allowLocalOllama {
             deferredBases.removeAll()
-            processNow()
+            processNow(includingNoSpeech: false)
         }
     }
 
@@ -1212,7 +1227,7 @@ final class WatcherController: ObservableObject {
         maybeWarnLocalNetwork()
         // With watching switched off nothing starts on its own, a Settings save included (it used to
         // process everything pending the moment the switch was turned off and saved).
-        if PausePolicy.rescansAfterSettingsSaved(paused: isPaused) { processNow() }
+        if PausePolicy.rescansAfterSettingsSaved(paused: isPaused) { processNow(includingNoSpeech: false) }
     }
 
     func testConnections(_ cfg: Config) async -> (whisperx: Bool, ollamaServer: Bool, ollamaLocal: Bool) {

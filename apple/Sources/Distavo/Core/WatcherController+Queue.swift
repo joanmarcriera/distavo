@@ -93,6 +93,13 @@ final class QueueModel: ObservableObject {
         }
     }
 
+    /// What the queue still has work for, retries included (`WorkWavCleanup` keeps their copies).
+    func unfinishedBases(recordingsDir: URL) -> Set<String> {
+        working.unfinishedBases.union(coordinator.retryURLs.map {
+            DistavoState.baseFor(recordingsDir: recordingsDir, path: $0)
+        })
+    }
+
     func isCancelled(base: String) -> Bool { working.item(base)?.state == .cancelled }
     func item(_ base: String) -> QueueItem? { working.item(base) }
     /// Bases whose duration is known or hopeless (unreadable): skip probing them.

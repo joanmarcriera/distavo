@@ -108,9 +108,42 @@ The "Was this two meetings?" split happens after that stop.
 Floating, resizable, non-activating, like Quick Notes, opened automatically when live assist starts and from the
 menu (**Live Assist…**, in the menu while anything records); closed at stop. It is **visible to screen sharing**
 (no `sharingType = .none`): a product decision. It shows the rolling text (newest 300 lines, tentative text
-dimmed, it follows the newest line unless scrolled up), the cue cards with the trigger that fired and a dismiss
-button, "Catch me up", the Ask field, and any reason why something is off. All text from the transcriber, the
-model or a card file is shown as plain text (`Text(verbatim:)`): never Markdown, no links.
+dimmed), the cue cards with the trigger that fired and a dismiss button, "Catch me up", the Ask field, and any
+reason why something is off. All text from the transcriber, the model or a card file is shown literally
+(`Text(verbatim:)`, or for a highlighted line an `AttributedString` built from plain strings): never Markdown, no
+links. Find, follow and copy need no option of their own: they are part of the panel.
+
+**Find** (`LiveTranscriptSearch`, its header is the rule). The field "Find in this call…" searches the WHOLE live
+log, not only the 300 lines on screen. Case and diacritics are ignored; the words must be said one after the other,
+the last one may be unfinished ("price li" finds "price list"). The name shown before a line counts as a word
+("them price"), matched only whole; in one room a line has no name, so "me" and "them" match only spoken words
+(as the last word, also the start of one: "meeting"). A phrase may run on into the
+next line of the same side within 3 s. Typing only counts and highlights. Return or "Older match" goes to a hit
+(newest first, "2 of 5 · 00:02"), "Newer match" goes back; a hit older than the shown lines brings up its
+30 lines each side. Escape in the field, or the clear button, empties it and returns to the newest line. In a day
+recording the search covers the whole day. The query is never stored or logged.
+
+**Following** (`LiveFollowState`). The panel follows the newest line until the reader scrolls up or jumps to a hit.
+Then a button over the text says "Latest", or "Latest (3 new)" counting the lines that became final since; it goes
+back to the newest line. Scrolling to the bottom does the same, except after a jump, which needs the button (or a
+cleared search). Text that grows below the view never stops following. While the reader is up, the first shown line
+is held: new lines are added below and nothing is taken away above, so the text being read does not move. Following
+again goes back to the newest 300.
+
+**Behind** (`LiveBehindNotice`). One line, "Live text is behind; the recording is complete and will be transcribed
+in full.", when live text lost a second or more (the recorder's ring was full, for instance while the model was
+still loading, or the decoder skipped audio to catch up), or when 30 s of audio went by with no decode finished.
+It stays for a minute after the last loss. A single dropped block says nothing. The recording is never affected.
+
+### Copy
+
+Nothing goes to the clipboard without a click, apart from the recording notice (an option of its own). **Copy**,
+beside the find field: the whole call (in a day recording, "This Meeting"), or the last 1, 5 or 10 minutes. A catch-up
+and an answer each have a copy button of their own. A line is `[mm:ss] them: text`, named exactly where the panel
+names it: no "me" or "them" from one room (`LiveTranscriptCopy`). The pasteboard is marked **this Mac only**
+(`.currentHostOnly`), so Universal Clipboard does not send it to other devices. A clipboard manager on this Mac can
+still keep it. Nothing copied is logged. The panel's text can also be selected and copied with Cmd-C: that is the
+system's ordinary copy, without the "this Mac only" mark.
 
 ### The stream
 
@@ -289,6 +322,9 @@ milliseconds.
 so far." when absent). Both build a prompt with a token budget (newest text kept), treat the transcript as quoted
 untrusted data, and clean the answer; `LivePromptSupport.sanitiseAnswer` removes every kind of link.
 
+The "Catch me up" button keeps `live_assist.catch_up_minutes`; the small arrow beside it asks about the last 1, 5
+or 10 minutes, once, without changing the setting.
+
 Route (`LiveAssistRoute`): the same local-only choice as Ask Your Notes (`AskEndpointGuard`,
 `docs/ask-local-only.md`): the endpoint is resolved for every request, every address must be local, the pinned
 address is used, anything unverifiable fails closed and nothing is sent. Ollama only, with the configured model;
@@ -322,8 +358,10 @@ loaded for about five minutes after use (Ollama keep-alive), so only the first p
 
 ### What is never stored
 
-Live text, cue-card hits, catch-up lines and answers live in memory only and are thrown away when the recording
-stops. Nothing of them is written to disk or to the log (the log gets counts and reasons only). The note comes from
+Live text, the find query, cue-card hits, catch-up lines and answers live in memory only and are thrown away when
+the recording stops. Distavo writes nothing of them to disk or to the log (the log gets counts and reasons only).
+The way out is the owner's own copy: a Copy button, to this Mac's clipboard ("Copy" above), or Cmd-C on selected
+text. The note comes from
 the normal pipeline on the finished recording, exactly as without live assist.
 
 ### Testing on a copy (DEBUG builds only)
@@ -333,6 +371,9 @@ With a test home (`DISTAVO_TEST_HOME`, see `CLAUDE.md`): `DISTAVO_TEST_OPEN=live
 transcriber at real-time pace with live assist treated as enabled (a stereo file = me/them, a mono file = one
 unknown side). No microphone permission is needed. The code that reads the variable and the file is compiled only
 under DEBUG (`LiveTestAudio`); a Release build never takes this path.
+
+`DISTAVO_TEST_LIVE_QUERY=<text>` fills the find field, and on a test home every Copy goes to a pasteboard of its
+own, `uk.co.riera.distavo.test-copy`, so a check never overwrites the clipboard.
 
 Switching it on during a recording: with `DISTAVO_TEST_OPEN=record` or `day` and the recorder on a file (`TestTape`,
 `docs/day-mode.md`, "Testing"), `DISTAVO_TEST_LIVE_STEPS="20:menu,45:off,60:on"` runs, at those seconds, the menu's
@@ -378,6 +419,9 @@ What headless tests cannot prove (TCC, the real recorder path, the panel):
     on, the finished note has `## Points to cover` ("Matched ... (12:40; words) (Name)"), Action Items does not list
     those lines, and Rename Speakers changes the name in them.
 14. A long recording (an hour or more): memory of Distavo stays flat; the recording file is unaffected.
+15. Day recording with `live_assist.day_mode`, panel open, silent room, no call: after about 5 minutes the panel
+    says it is paused and the log has "Live assist asleep"; speaking brings the text back within half a minute;
+    a silent evening shows few wakes; Catch me up while paused loads the model.
 
 ## Live Assist in day mode (`live_assist.day_mode`, Direct edition)
 
@@ -393,6 +437,24 @@ and the points stay (`Session`). The session ends when the day ends.
 holds the microphone, and for 60 s after both stop. A call starts the text without the panel being open. Times
 on screen are clock times. A divider ("HH:mm · New meeting", `LiveDayTimeline`) marks a new take or a mark, and
 Catch me up and Ask read only what follows the last one.
+
+**It sleeps in a silent room** (`DayLiveSleep`, 2026-12-24). With the panel left open on an empty evening the model
+made 18,000 decodes on silence. So, while the panel alone keeps it running (no call app on the microphone):
+
+- after 5 minutes of listening without a word (tentative or final) the model is released. The text stays and the
+  panel says "Paused: nobody is talking. It resumes when someone speaks."
+- asleep, more than 2 s of sound in a row on either side, over the day cutter's own quiet limit, loads it again
+  (the recorder's once-a-second levels; no extra audio tap);
+- a wake by sound that hears no word within 60 s sleeps again, and the next wake by sound waits 1, 2, 4, 8, then
+  at most 10 minutes from falling asleep. Any word resets the wait;
+- a call app taking the microphone, reopening the panel or choosing "Live Assist…", and Catch me up or Ask wake
+  it at once and reset the wait.
+
+"Pause live text" stops the clock (a paused model does not sleep). The log has one line when it falls asleep and
+one when it wakes, numbers only. What this costs: the words spoken in the about 3 s it takes to notice the sound are
+missed (what follows waits in the 10 s ring while the model loads, so it is only late, unless loading takes longer),
+and after several false wakes speech can wait up to 10 minutes unless a call starts or the owner asks. The live model can invent a word on hiss, which keeps it awake; not measured yet.
+Outside a day recording none of this applies.
 
 **Meeting boundaries.** The owner marks them (menu, panel button, or the new-meeting shortcut when
 `recording.new_meeting_hotkey_enabled` is on; `recording.new_meeting_marker` need not be on for a day take).

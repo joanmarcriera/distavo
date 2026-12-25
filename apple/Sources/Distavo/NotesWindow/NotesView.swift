@@ -26,7 +26,7 @@ struct NotesView: View {
     private func renameSheet(_ entry: NoteEntry) -> some View {
         let dirs = controller.notesFolders
         return RenameSpeakersView(
-            note: RenamableNote(base: entry.base, title: entry.title),
+            note: RenamableNote(base: entry.base, title: entry.displayTitle),
             detect: { controller.detectedSpeakers(base: $0) },
             resetMapping: { SpeakerRename.resetMapping(workDir: dirs.work, base: $0) },
             preview: { SpeakerRename.preview(mapping: $1, base: $0, notesDir: dirs.notes) },
@@ -90,7 +90,7 @@ struct NotesView: View {
         .onAppear { fieldFocused = true; search.refresh() }
         .sheet(item: $regenerating) { entry in
             RegenerateNoteView(
-                note: RegenerableNote(base: entry.base, title: entry.title, hasTranscript: entry.hasCleanTranscript),
+                note: RegenerableNote(base: entry.base, title: entry.displayTitle, hasTranscript: entry.hasCleanTranscript),
                 config: controller.config,
                 onRegenerate: { options in
                     regenerating = nil
@@ -282,7 +282,7 @@ private struct NotesRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(row.entry.title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: row.entry.displayTitle).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Text("\(row.entry.date.formatted(date: .abbreviated, time: .shortened)) · \(NotesLibrary.lengthLabel(row.entry))")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             if let snippet = row.snippet {
@@ -330,7 +330,7 @@ private struct NoteDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.title2).fontWeight(.semibold).lineLimit(2)
+                    Text(verbatim: entry.displayTitle).font(.title2).fontWeight(.semibold).lineLimit(2)
                     Text("\(entry.date.formatted(date: .long, time: .shortened)) · \(NotesLibrary.lengthLabel(entry))")
                         .foregroundStyle(.secondary)
                     Text(entry.notePath.lastPathComponent).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -417,7 +417,7 @@ private struct NotesMultiDetailView: View {
                     Text(split.ready.isEmpty
                          ? "none of them has timestamps saved"
                          : "\(split.skipped.count) without timestamps will be skipped: "
-                           + split.skipped.prefix(3).map(\.title).joined(separator: ", ")
+                           + split.skipped.prefix(3).map(\.displayTitle).joined(separator: ", ")
                            + (split.skipped.count > 3 ? "…" : ""))
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }

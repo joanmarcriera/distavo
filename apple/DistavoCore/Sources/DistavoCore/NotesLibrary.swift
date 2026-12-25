@@ -41,6 +41,12 @@ public struct NoteEntry: Identifiable, Equatable, Sendable {
     /// Words the offensive-word guard replaced in the transcript (#3951); 0 = none.
     public var wordsReplaced: Int = 0
     public var isVariant: Bool
+    /// The name to show where it is not `title`: what an untitled note says, cut short (`NotesLibrary`, "A
+    /// readable name"). Read it through `displayTitle`.
+    public var readableName: String? = nil
+
+    /// The name the note is shown by. `title` stays as it was: `DayBoard.isBaseNameTitle` depends on it.
+    public var displayTitle: String { readableName ?? title }
 
     public var id: String { base }
 }
@@ -196,13 +202,15 @@ public enum NotesLibrary {
         let speakers = SpeakerRename.detectSpeakers(note: text, transcript: transcript, segments: segments)
         let named = SpeakerNames.load(workDir: workDir, base: base)?.names.count ?? 0
 
+        let noteTitle = title(note: text, body: body, calendarTitle: calendar?.title, base: base)
+        let shown = shownName(note: text, body: body, calendarTitle: calendar?.title, base: base)
         var duration = segments?.segments.map(\.end).max()
         if duration == nil, let minutes = NoteFrontmatter.value("duration_minutes", in: text).flatMap(Double.init) {
             duration = minutes * 60
         }
         return NoteEntry(
             base: base, notePath: note,
-            title: title(note: text, body: body, calendarTitle: calendar?.title, base: base),
+            title: noteTitle,
             date: calendar?.recordingStart ?? dateInName(base, timeZone: timeZone) ?? modified,
             modified: modified,
             wordCount: body.split(whereSeparator: { $0 == " " || $0.isNewline }).count,
@@ -215,7 +223,8 @@ public enum NotesLibrary {
             versionCount: versionCount,
             keyMoments: RecordingBookmarks.load(workDir: workDir, base: source)?.marks.count ?? 0,
             wordsReplaced: GuardReport.load(workDir: workDir, base: source),
-            isVariant: base != source)
+            isVariant: base != source,
+            readableName: shown == noteTitle ? nil : shown)
     }
 
     // MARK: Title and date
@@ -224,16 +233,103 @@ public enum NotesLibrary {
     static let genericHeadings: Set<String> = ["meeting notes", "notes", "meeting summary", "summary"]
 
     static func title(note: String, body: String, calendarTitle: String?, base: String) -> String {
+        ownTitle(note: note, body: body, calendarTitle: calendarTitle) ?? fileTitle(base)
+    }
+
+    /// The title something gave the note (frontmatter, its heading, the calendar event), or nil.
+    private static func ownTitle(note: String, body: String, calendarTitle: String?,
+                                 generic: Set<String> = genericHeadings) -> String? {
         if let t = NoteFrontmatter.value("title", in: note)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !t.isEmpty { return t }
         for line in body.split(separator: "\n", omittingEmptySubsequences: true).prefix(5) {
             guard line.hasPrefix("# ") else { continue }
             let heading = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
-            if !heading.isEmpty, !genericHeadings.contains(heading.lowercased()) { return heading }
+            if !heading.isEmpty, !generic.contains(heading.lowercased()) { return heading }
             break
         }
-        if let c = calendarTitle.flatMap(CalendarTitle.displayTitle) { return c }
-        return base.replacingOccurrences(of: "_", with: " ")
+        return calendarTitle.flatMap(CalendarTitle.displayTitle)
+    }
+
+    private static func fileTitle(_ base: String) -> String { base.replacingOccurrences(of: "_", with: " ") }
+
+    // MARK: A readable name
+    //
+    // Frontmatter title, heading, calendar title, what the note says, file name. Not names: the heading of the
+    // "not a meeting" note (`MeetingShapeGate`, the same for all of them), a line of a transcript-only note's
+    // transcript (it would reach the notification) and the footer under the note. A version of a meeting
+    // (`<base>@<suffix>`) named by its content says which version it is.
+
+    /// The most of a note's own words used as its name.
+    public static let displayTitleLimit = 60
+
+    /// Headings that name no meeting in particular, when choosing the shown name (`title` keeps `genericHeadings`).
+    private static let unshownHeadings = genericHeadings.union(["recording"])
+
+    private static func shownName(note: String, body: String, calendarTitle: String?, base: String) -> String {
+        if let own = ownTitle(note: note, body: body, calendarTitle: calendarTitle, generic: unshownHeadings) {
+            return own
+        }
+        guard let gist = shortGist(ofNote: note) else { return fileTitle(base) }
+        let source = LanguageOverride.sourceBase(from: base)
+        return base == source ? gist : "\(gist) (\(base.dropFirst(source.count + 1)))"
+    }
+
+    /// What a name may be taken from: the note down to its `## Transcript` heading (a spoken line can look like a
+    /// heading, so nothing after it is read) and without the footer Distavo wrote under it (`NoteProvenance`,
+    /// `NoteFooterLines`).
+    private static func namingPart(_ note: String) -> String {
+        let text = note.replacingOccurrences(of: "\r\n", with: "\n")
+        let openings = ["\n## Transcript\n", "\n---\n_Transcribed on this Mac with",
+                        "\n---\n" + NoteFooterLines.summaryOpening]
+        guard let cut = openings.compactMap({ text.range(of: $0)?.lowerBound }).min()
+        else { return text }
+        return String(text[..<cut])
+    }
+
+    /// `DayBoard.gist` (the first highlight or summary line, no model), cut at a word to `displayTitleLimit`.
+    /// A line that would name many notes alike is passed over (`saysSomething`), as are the sections a model
+    /// writes when it echoes the prompt's first two steps.
+    private static func shortGist(ofNote text: String) -> String? {
+        guard let gist = DayBoard.gist(ofNote: namingPart(text), skippingHeadings: ["step 1", "step 2"],
+                                       accepting: saysSomething) else { return nil }
+        guard gist.count > displayTitleLimit else { return gist }
+        var head = String(gist.prefix(displayTitleLimit - 1))
+        if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > displayTitleLimit / 2 {
+            head = String(head[..<space])
+        }
+        return head.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-.…")) + "…"
+    }
+
+    /// Under three words, or a statement that something is not known ("Unclear.", "Role: not stated",
+    /// "The transcript does not …"), is not a name. English only: the section layouts that produce these are.
+    static func saysSomething(_ line: String) -> Bool {
+        let low = line.lowercased()
+        guard low.split(separator: " ").count >= 3 else { return false }
+        let answer = low.firstIndex(of: ":").map { low[low.index(after: $0)...].trimmingCharacters(in: .whitespaces) }
+        return !nonAnswers.contains { low.hasPrefix($0) || answer?.hasPrefix($0) == true }
+    }
+
+    private static let nonAnswers = [
+        "unclear", "unknown", "not stated", "not mentioned", "not specified", "not identified", "not discussed",
+        "not clear", "none ", "the transcript", "this transcript",
+    ]
+
+    /// The name of one note for a notification: its own title (frontmatter, H1) or its calendar title, without
+    /// control or bidi characters. A variant run says which one it is. Falls back to the file name. NEVER the
+    /// gist: a line of what was said would show on the lock screen and in a shared screen; the gist names a
+    /// note in the Notes window only.
+    public static func notificationName(base: String, note: URL?, workDir: URL) -> String {
+        let source = LanguageOverride.sourceBase(from: base)
+        var name: String?
+        if let note, let text = try? String(contentsOf: note, encoding: .utf8) {
+            let calendar = CalendarMatchStore.load(workDir: workDir, base: source)?.title
+            name = ownTitle(note: text, body: NoteFrontmatter.strip(text), calendarTitle: calendar,
+                            generic: unshownHeadings)
+        }
+        var shown = DeferredQuestionContext.cleanText(name ?? fileTitle(source), max: NoteMeta.maxTitleChars)
+            ?? fileTitle(source)
+        if base != source { shown += " (\(base.dropFirst(source.count + 1)))" }
+        return shown
     }
 
     /// The date (and time, when present) a recording name carries, e.g.
@@ -347,13 +443,13 @@ public enum NotesLibrary {
 
     // MARK: Filtering
 
-    /// Notes whose title or file name contains every word of `query`
+    /// Notes whose shown name, title or file name contains every word of `query`
     /// (case- and accent-insensitive). An empty query keeps everything.
     public static func filter(_ entries: [NoteEntry], query: String) -> [NoteEntry] {
         let words = fold(query).split(separator: " ").map(String.init)
         guard !words.isEmpty else { return entries }
         return entries.filter { e in
-            let haystack = fold(e.title + " " + e.base.replacingOccurrences(of: "_", with: " ")
+            let haystack = fold(e.displayTitle + " " + e.title + " " + e.base.replacingOccurrences(of: "_", with: " ")
                                 + " " + (e.calendarTitle ?? ""))
             return words.allSatisfy { haystack.contains($0) }
         }

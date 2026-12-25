@@ -201,11 +201,13 @@ final class DayModeTests: XCTestCase {
 
     // MARK: The whole pipeline
 
+    /// Over `DayModeDisposal.nearWordlessWords` in all, so the word floor stays out of the voice-check tests.
     private var engineResult: [String: Any] {
-        ["segments": [
-            ["speaker": "SPEAKER_00", "start": 0.0, "end": 20.0, "text": "Hello there, thanks for joining." + TestTemp.talk,
+        let talk = TestTemp.talk + TestTemp.talk
+        return ["segments": [
+            ["speaker": "SPEAKER_00", "start": 0.0, "end": 20.0, "text": "Hello there, thanks for joining." + talk,
              "words": [["word": "Hello", "start": 0.0, "end": 0.4, "speaker": "SPEAKER_00"]]],
-            ["speaker": "SPEAKER_01", "start": 20.0, "end": 45.0, "text": "The pipes are late." + TestTemp.talk,
+            ["speaker": "SPEAKER_01", "start": 20.0, "end": 45.0, "text": "The pipes are late." + talk,
              "words": [["word": "The", "start": 20.0, "end": 20.2, "speaker": "SPEAKER_01"]]],
         ], "language": "en"]
     }
@@ -436,6 +438,101 @@ final class DayModeTests: XCTestCase {
         ordinary.deps.voiceEmbeddings = voices([:])
         let plain = await run(ordinary)
         XCTAssertEqual(plain.status, .done, "only day sessions are set aside")
+    }
+
+    // 2026-12-24: empty-room takes transcribed to 19-57 words in about 600 s and 16 of them still became notes.
+
+    /// One speaker, exactly `count` words.
+    private func spokenResult(_ count: Int) -> [String: Any] {
+        ["segments": [["speaker": "SPEAKER_00", "start": 0.0, "end": 30.0,
+                       "text": Array(repeating: "word", count: count).joined(separator: " ")]], "language": "en"]
+    }
+
+    /// `count` words over `seconds` of take, deleting off, nothing typed.
+    private func wordy(_ count: Int, seconds: Double?, daySession: Bool = true) throws -> Env {
+        var e = try env(daySession: daySession, result: spokenResult(count))
+        e.cfg.dayMode.deleteWithoutMyVoice = false
+        e.deps.voiceEmbeddings = voices([:])
+        e.deps.audioDurationSeconds = { _ in seconds }
+        return e
+    }
+
+    func testTheNearWordlessRuleAtItsBoundaries() {
+        XCTAssertEqual(DayModeDisposal.nearWordlessWords, 100)
+        XCTAssertEqual(DayModeDisposal.nearWordlessWordsPerMinute, 8)
+        XCTAssertTrue(DayModeDisposal.isNearWordless(words: 99, seconds: 752), "7.9 a minute")
+        XCTAssertFalse(DayModeDisposal.isNearWordless(words: 100, seconds: 6_000), "100 words are a note")
+        XCTAssertFalse(DayModeDisposal.isNearWordless(words: 80, seconds: 600), "8.0 a minute is a note")
+        XCTAssertTrue(DayModeDisposal.isNearWordless(words: 79, seconds: 600))
+        XCTAssertTrue(DayModeDisposal.isNearWordless(words: 57, seconds: 600), "the worst empty room measured")
+        for unknown in [nil, 0, -1, Double.nan, Double.infinity] as [Double?] {
+            XCTAssertFalse(DayModeDisposal.isNearWordless(words: 20, seconds: unknown), "\(String(describing: unknown))")
+        }
+    }
+
+    func testANearWordlessSessionIsSetAsideAndSaysHowManyWordsInHowLong() async throws {
+        var e = try wordy(99, seconds: 752)
+        e.deps.summarise = { _, _, _, _ in XCTFail("no summary for an empty room"); return "" }
+        let r = await run(e)
+        XCTAssertEqual(r.status, .tooShort, r.message)
+        XCTAssertEqual(r.message, "day mode: 99 words in 752 s, almost no talk; the recording was kept")
+        XCTAssertTrue(r.dayModeNoWords, "one log line, no notification")
+        XCTAssertNil(r.dayModeDeleted)
+        XCTAssertNil(r.notePath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: e.input.path), "the recording stays")
+        XCTAssertTrue(DayModeLedger.load(workDir: e.work).entries.isEmpty)
+        let state = try DistavoState.Store(stateDir: e.work.appendingPathComponent(".state"), notesDir: e.notes)
+        XCTAssertEqual(state.tooShortBases().map(\.reason), [r.message])
+        XCTAssertFalse(state.failedBases().contains { $0.base == "demo" }, "not failed")
+        XCTAssertFalse(state.isProcessing("demo"))
+        // Process now clears the marker; the next pass says the same and still does not fail.
+        state.clearTooShort("demo")
+        let again = await run(e)
+        XCTAssertEqual(again.status, .tooShort, again.message)
+    }
+
+    func testEnoughWordsOrEnoughPaceIsANote() async throws {
+        for (words, seconds) in [(100, 6_000.0), (80, 600.0)] {
+            let r = await run(try wordy(words, seconds: seconds))
+            XCTAssertEqual(r.status, .done, "\(words) in \(seconds): \(r.message)")
+        }
+    }
+
+    func testFewerThanFifteenWordsKeepsItsOwnWording() async throws {
+        for seconds in [600.0, 30.0, nil] as [Double?] {
+            let r = await run(try wordy(14, seconds: seconds))
+            XCTAssertEqual(r.status, .tooShort, r.message)
+            XCTAssertEqual(r.message, DayModeDisposal.keptWithFewWords)
+        }
+    }
+
+    func testAnUnknownDurationLeavesOnlyTheFifteenWordRule() async throws {
+        let r = await run(try wordy(30, seconds: nil))
+        XCTAssertEqual(r.status, .done, r.message)
+    }
+
+    func testQuickNotesOrAKeyMomentStillGiveANearWordlessSessionItsNote() async throws {
+        let typed = try wordy(30, seconds: 600)
+        try ScratchpadNotes(lines: [.init(offsetSeconds: 1, text: "Ring the plumber")]).save(workDir: typed.work, base: "demo")
+        let a = await run(typed)
+        XCTAssertEqual(a.status, .done, a.message)
+
+        let marked = try wordy(30, seconds: 600)
+        try RecordingBookmarks(marks: [.init(offsetSeconds: 4)]).save(workDir: marked.work, base: "demo")
+        let b = await run(marked)
+        XCTAssertEqual(b.status, .done, b.message)
+    }
+
+    /// Without a `.day.json` nothing changes: the same note, byte for byte, whether the take's length is known
+    /// (where the rule would apply) or not.
+    func testAnOrdinaryRecordingWithFewWordsIsByteForByteUnaffected() async throws {
+        let known = await run(try wordy(30, seconds: 600, daySession: false))
+        let unknown = await run(try wordy(30, seconds: nil, daySession: false))
+        XCTAssertEqual(known.status, .done, known.message)
+        XCTAssertEqual(unknown.status, .done, unknown.message)
+        XCTAssertFalse(known.dayModeNoWords)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(known.notePath)),
+                       try Data(contentsOf: try XCTUnwrap(unknown.notePath)))
     }
 
     func testAKeptSessionWithoutWordsIsSetAsideNotFailed() async throws {
@@ -792,9 +889,9 @@ final class DayModeTests: XCTestCase {
         var e = try env()
         e.cfg.transcribe.channelSpeakers = true
         var words: [[String: Any]] = []
-        for i in 0..<40 { words.append(["word": "w\(i)", "start": Double(i), "end": Double(i) + 0.5, "speaker": "SPEAKER_00"]) }
+        for i in 0..<100 { words.append(["word": "w\(i)", "start": Double(i) * 0.4, "end": Double(i) * 0.4 + 0.3, "speaker": "SPEAKER_00"]) }
         let result: [String: Any] = ["segments": [["speaker": "SPEAKER_00", "start": 0.0, "end": 40.0,
-                                                   "text": "Forty words of talk." + TestTemp.talk, "words": words]], "language": "en"]
+                                                   "text": "A long stretch of talk.", "words": words]], "language": "en"]
         e.deps.transcribe = { _, _ in result }
         // Left loud in the first half, right loud in the second: both sides carry signal.
         let n = 40 * 100

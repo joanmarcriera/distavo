@@ -53,6 +53,11 @@ public enum LiveCatchUp {
     /// A raw answer is cut here before it is looked at (3 lines never need more).
     static let maxAnswerCharacters = 4000
     public static let minutesRange = 1...15
+    /// The stretches the panel's menu offers beside "Catch me up" and Copy; the button itself keeps the setting.
+    public static let menuMinutes = [1, 5, 10]
+    public static func minutesLabel(_ minutes: Int) -> String {
+        "Last \(minutes) Minute\(minutes == 1 ? "" : "s")"
+    }
     static let nothingNewPhrases: Set<String> = ["nothing new", "res de nou", "nada nuevo"]
 
     static func instructions(language: String?, room: Bool = false) -> String {

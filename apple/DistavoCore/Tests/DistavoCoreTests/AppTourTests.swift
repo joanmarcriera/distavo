@@ -125,7 +125,7 @@ final class AppTourTests: XCTestCase {
 
     func testStepsNeedingTheRecorderAreFlagged() {
         let flagged = Set(TourCatalog.steps.filter(\.needsRecorder).map(\.id))
-        XCTAssertEqual(flagged, ["record", "schedule", "live-assist", "live-coach", "recording-notice", "day-mode", "day-map", "ask-later", "two-meetings", "mic-silent", "new-meeting-mark", "recording-size", "convert-16bit", "template-auto", "live-day-mode"])
+        XCTAssertEqual(flagged, ["record", "schedule", "live-assist", "live-coach", "recording-notice", "day-mode", "day-map", "ask-later", "two-meetings", "mic-silent", "new-meeting-mark", "recording-size", "convert-16bit", "template-auto", "live-day-mode", "live-find", "empty-rooms"])
     }
 
     func testNoRecorderLeavesRecorderStepsOutOfEveryTour() {
@@ -234,9 +234,9 @@ final class AppTourTests: XCTestCase {
     }
 
     func testWhatsNewStepsRespectBothEnds() {
-        // Catalogue steps are 1.24.0, 1.25.0 and 1.26.0: a window that ends before them, or starts after them, holds none.
+        // Catalogue steps are 1.24.0 to 1.27.0: a window that ends before them, or starts after them, holds none.
         XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.20.0")!, upTo: TourVersion("1.23.9")!, edition: .direct).isEmpty)
-        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.26.0")!, upTo: TourVersion("1.30.0")!, edition: .direct).isEmpty)
+        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.27.0")!, upTo: TourVersion("1.30.0")!, edition: .direct).isEmpty)
         // Starting at 1.24.0 holds the 1.25.0 steps only; ending at 1.24.0 holds the 1.24.0 ones only.
         XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.24.0")!, upTo: TourVersion("1.25.0")!, edition: .direct)
             .allSatisfy { $0.since == "1.25.0" })
@@ -262,7 +262,7 @@ final class AppTourTests: XCTestCase {
     }
 
     func testUpgradeWithNoStepsInBetweenIsNothing() {
-        XCTAssertEqual(plan("1.30.0", lastSeen: "1.26.0"), .nothing)
+        XCTAssertEqual(plan("1.30.0", lastSeen: "1.27.0"), .nothing)
     }
 
     func testOptingOutSuppressesOnlyTheAutomaticWhatsNew() {

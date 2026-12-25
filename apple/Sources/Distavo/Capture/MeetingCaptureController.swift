@@ -72,6 +72,10 @@ final class MeetingCaptureController: ObservableObject {
         #endif
     }
 
+    /// One Distavo per data folder takes recordings (`MeetingCaptureController+StartupRecovery.swift`).
+    let instanceLock = InstanceLock()
+    var startupRecovery = StartupRecovery()
+    var lastInstanceNoticeAt: TimeInterval?
     /// A start is between its first check and the recorder running (a permission prompt may be open).
     private var isStarting = false
     /// The "Who was in this meeting?" window of the previous recording is open.
@@ -238,31 +242,6 @@ final class MeetingCaptureController: ObservableObject {
             guard let self else { return [] }
             return PeoplePages.suggestions(notesDir: Config.resolvePath(self.configProvider().notesDir))
         }
-        recoverOrphanedRecordings()
-    }
-
-    /// A crash mid-recording leaves a `.wav.part` in the recordings folder;
-    /// finalise it in the background so that meeting still gets transcribed.
-    private func recoverOrphanedRecordings() {
-        guard #available(macOS 14.4, *) else { return }
-        let folder = folderProvider()
-        Task.detached(priority: .utility) { [weak self] in
-            let recovered = MeetingRecorder.recoverOrphanedRecordings(in: folder)
-            guard !recovered.isEmpty else { return }
-            await MainActor.run {
-                for url in recovered {
-                    self?.log("Recovered interrupted meeting recording: \(url.lastPathComponent)")
-                    // The people typed in Quick Notes before the crash are still the answer to "who was there".
-                    if let self {
-                        let config = self.configProvider()
-                        let base = DistavoState.baseFor(recordingsDir: self.folderProvider(), path: url)
-                        if let people = ScratchpadNotes.load(workDir: Config.resolvePath(config.workDir), base: base)?.cleanPeople {
-                            self.keepTypedPeople(people, for: url, config: config)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// Automation entry (App Intents / `distavo://record/start`): start if idle.
@@ -288,12 +267,14 @@ final class MeetingCaptureController: ObservableObject {
     /// Start-only entry for the meeting-detection offer (Vikunja #2945): unlike
     /// `toggle()` it can never turn a start still waiting on a permission or
     /// pre-flight dialog into a stop, and ignores a second tap meanwhile.
-    func startIfIdle() {
+    /// `onStarted` runs only when a recording is running after the start (not when it was refused or cancelled).
+    func startIfIdle(onStarted: (() -> Void)? = nil) {
         guard !isRecording, !startFromOfferInFlight else { return }
         startFromOfferInFlight = true
         Task {
             await start()
             startFromOfferInFlight = false
+            if isRecording { onStarted?() }
         }
     }
 
@@ -365,9 +346,11 @@ final class MeetingCaptureController: ObservableObject {
             log("Recording stopped by the global shortcut")
             stopRecording()
         } else {
-            log("Recording started by the global shortcut")
-            startIfIdle()
-            notify("Recording started", "Started with the keyboard shortcut. Press it again to stop.")
+            // Said only once it records: a refused start (another Distavo, no disk room) has its own notice.
+            startIfIdle { [weak self] in
+                self?.log("Recording started by the global shortcut")
+                self?.notify("Recording started", "Started with the keyboard shortcut. Press it again to stop.")
+            }
         }
     }
 
@@ -434,6 +417,7 @@ final class MeetingCaptureController: ObservableObject {
         // One start at a time: a second click while the microphone prompt is open once started a second
         // recorder whose tap and timer were never released.
         guard Self.isSupported, !isRecording, !isStarting else { return }
+        guard !refusedByAnotherDistavo(automatic: automatic) else { return }
         if dayMapHold.cutting {   // the day map's own flag: `stopQuestionOpen` belongs to whichever stop is finishing
             notify("Still saving the last recording",
                    "Distavo is cutting it into its meetings. Start recording again in a moment.")
@@ -976,7 +960,8 @@ final class MeetingCaptureController: ObservableObject {
     #if EDITION_DIRECT
     /// A day take with new-meeting marks is cut beside the take that now records (`live_assist.day_mode`). Safe
     /// there: the finished take is a closed `.part`, the cut writes hidden temporary files and `.part` names from
-    /// before the next take started, and start-up recovery runs only at launch. Nothing here holds up a start
+    /// before the next take started, and start-up recovery never touches a `.part` made after this process first
+    /// had the folder (`StartupRecovery.found`). Nothing here holds up a start
     /// (`cuttingParts` stays false). Each part is a day session of its own. No question and no notification; a cut
     /// that cannot be made leaves one log line and the take saved whole.
     @available(macOS 14.4, *)
@@ -1656,7 +1641,7 @@ final class MeetingCaptureController: ObservableObject {
     /// Once a second, after the other checks. Returns true when the running take ended.
     private func dayTick(levels: (mic: Float, system: Float)) -> Bool {
         guard var cutter = dayCutter, let dayStartedAt else { return false }
-        tickDayLiveAssist()
+        tickDayLiveAssist(levels: levels, quietLimits: cutter.thresholds)
         let event = cutter.ingest(mic: levels.mic, system: levels.system, at: ProcessInfo.processInfo.systemUptime,
                                   wallElapsed: Date().timeIntervalSince(dayStartedAt))
         dayCutter = cutter
@@ -1683,7 +1668,7 @@ final class MeetingCaptureController: ObservableObject {
 
     /// Once a second while the day records: what live assist does with `live_assist.day_mode`. With the key off
     /// nothing is read (no look at which apps hold the microphone).
-    private func tickDayLiveAssist() {
+    private func tickDayLiveAssist(levels: (mic: Float, system: Float), quietLimits: (mic: Float, system: Float)) {
         let config = configProvider()
         guard config.liveAssist.dayModeOn else {
             liveAssist.endDay()
@@ -1692,7 +1677,7 @@ final class MeetingCaptureController: ObservableObject {
         }
         let call = dayCallActive(config)
         syncLiveAssistButtons()
-        liveAssist.dayTick(callActive: call)
+        liveAssist.dayTick(callActive: call, levels: levels, quietLimits: quietLimits)
         let now = ProcessInfo.processInfo.systemUptime
         if let mark = dayCallMarks.observe(now: now, callActive: call) { setCallMark(mark, now: now) }
     }

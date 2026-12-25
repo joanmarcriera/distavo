@@ -27,6 +27,9 @@ extension PipelineDeps {
         // this the pipeline treats a day session as an ordinary recording and deletes nothing.
         #if EDITION_DIRECT
         deps.dayModeAllowed = { DayModeConsent.isAllowed($0.dayMode, hardwareID: MachineIdentity.hardwareID) }
+        // `day_mode.skip_silent_takes`: no answer (so: transcribe) until the voice model is on this Mac; the
+        // detector never downloads it.
+        deps.speechActivity = { wav in await SpeechDetector.activity(wav: wav) }
         #endif
 
         let serverTranscribe = deps.transcribe

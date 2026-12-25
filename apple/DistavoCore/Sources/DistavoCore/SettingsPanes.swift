@@ -47,7 +47,8 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     public var keywords: [String] {
         switch self {
         case .general:
-            return ["folder", "watch", "interval", "notes folder", "work folder", "login", "startup", "getting started"]
+            return ["folder", "watch", "interval", "notes folder", "work folder", "login", "startup", "getting started",
+                    "transcription copies", "copies", "disk space"]
         case .features:
             // The overview of every optional feature (`FeatureCatalog`); a feature's own words are found through its entry.
             return ["overview", "features", "optional", "options", "what is on", "what's on", "enabled", "switch", "switches",

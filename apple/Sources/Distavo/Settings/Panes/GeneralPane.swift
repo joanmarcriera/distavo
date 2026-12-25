@@ -36,6 +36,8 @@ struct GeneralPane: View {
                 }
         }
 
+        WorkWavSection(model: model)   // the copies made for transcription: size, remove after a day, free now
+
         SettingsFileSection(model: model)   // export, import, restore an earlier version, restore defaults
     }
 

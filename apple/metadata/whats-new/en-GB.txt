@@ -1,5 +1,6 @@
-• Settings, Features: every optional feature in one list, with what is on, what it does and a button to its control.
-• Settings file: export your settings, import them on another Mac, go back to an earlier version or restore the defaults. An import shows every change first, and anything that would send recordings elsewhere or stop or delete them needs its own tick.
-• Live assist can be switched on from the menu while a recording is already running, and its speech model can be installed from the panel.
-• Live assist no longer names "me" and "them" when everybody is in one room or the call runs on another device.
-• A tour step for the new Settings pages, in What's New in the Help menu.
+• Live assist: find a word in everything said so far, scroll up without losing your place, copy the call or the last minutes, and choose how far back a catch-up goes.
+• Settings, General, Transcription copies: see how much disk space the copies made for transcription take and remove the ones no longer needed. Recordings and notes are never touched.
+• Notes without a title show a short readable name in the Notes window.
+• Two copies of Distavo on one Mac can no longer take each other's unfinished recording.
+• Notifications never show what was said in a meeting.
+• Tour steps for the new features, in What's New in the Help menu.

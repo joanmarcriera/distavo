@@ -482,12 +482,16 @@ public enum DistavoState {
         /// Clear all `.failed` (and stale `.processing`, `.deferred` and
         /// `.tooshort`) markers so every recording gets retried right away
         /// (the "Process now" path) rather than waiting out its backoff window.
-        public func retryFailed() {
+        /// `includingNoSpeech`: also release the takes `SpeechGate` set aside without transcribing them. Only
+        /// "Process now" asks for that; a Settings save or "Retry failed" must not send empty rooms to a speech model.
+        public func retryFailed(includingNoSpeech: Bool = false) {
             for item in failedBases() { clearFailed(item.base) }     // sets leftover failed notes aside (#2673)
             removeMarkers(suffix: "failed")
             removeMarkers(suffix: "processing")
             removeMarkers(suffix: "deferred")
-            removeMarkers(suffix: "tooshort")
+            for item in tooShortBases() where includingNoSpeech || item.reason != DayModeDisposal.keptNoSpeechDetected {
+                clearTooShort(item.base)
+            }
         }
 
     }

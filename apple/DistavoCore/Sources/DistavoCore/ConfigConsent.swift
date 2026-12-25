@@ -65,6 +65,11 @@ enum ConsentGroups {
                      revert: [.key("day_mode.delete_without_my_voice")],
                      moves: { c, p in p.dayMode.deleteWithoutMyVoice && !c.dayMode.deleteWithoutMyVoice },
                      wants: { _, _ in "on" }),
+        // Sets day takes aside without a note (as a longer `min_recording_seconds` does).
+        ConsentGroup(id: "day_mode.skip_silent_takes", label: "Day mode: do not transcribe takes with no speech",
+                     revert: [.key("day_mode.skip_silent_takes")],
+                     moves: { c, p in p.dayMode.skipSilentTakes && !c.dayMode.skipSilentTakes },
+                     wants: { _, _ in "on" }),
         // Replaces originals.
         ConsentGroup(id: "compact_recordings_after_note", label: "Shrink recordings once the note exists",
                      revert: [.key("compact_recordings_after_note")],
@@ -141,6 +146,11 @@ enum ConsentGroups {
                      revert: [.key("min_recording_seconds")],
                      moves: { c, p in p.minRecordingSeconds > c.minRecordingSeconds },
                      wants: { _, p in "recordings under \(p.minRecordingSeconds) seconds are set aside, not transcribed" }),
+        // Deletes files on its own (the transcription copies in the work folder).
+        ConsentGroup(id: "storage.remove_work_wavs", label: "Remove transcription copies from the work folder",
+                     revert: [.key("storage.remove_work_wavs")],
+                     moves: { c, p in p.storage.removeWorkWavs && !c.storage.removeWorkWavs },
+                     wants: { _, _ in "on: copies over a day old are deleted while the recording is still there" }),
         // Starts recording meetings from the calendar by itself (armed by the schedule switch).
         ConsentGroup(id: "schedule.default_plan", label: "Scheduled meetings: record by default",
                      revert: [.key("schedule.default_plan"), .key("schedule.enabled")],

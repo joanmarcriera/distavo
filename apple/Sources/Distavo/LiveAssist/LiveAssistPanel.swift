@@ -10,16 +10,17 @@ import DistavoCore
 /// aid during a call. This is a product decision, not an oversight; Quick Notes differs on purpose (the owner's
 /// typed notes are private).
 ///
-/// TEXT: everything from the transcriber, the model or a cue-card file is rendered with `Text(verbatim:)`: never
-/// Markdown, never `AttributedString(markdown:)`, no link detection.
+/// TEXT: everything from the transcriber, the model or a cue-card file is rendered with `Text(verbatim:)` (a line
+/// with search highlights with `AttributedString(_: String)`, which is as literal): never Markdown, never
+/// `AttributedString(markdown:)`, no link detection.
 @MainActor
 final class LiveAssistPanelController {
     private var panel: NSPanel?
 
     #if EDITION_DIRECT
-    static let minHeight: CGFloat = 492   // the button row
+    static let minHeight: CGFloat = 522   // the button row and the find row
     #else
-    static let minHeight: CGFloat = 460
+    static let minHeight: CGFloat = 490
     #endif
 
     /// On screen: what keeps the live model loaded in a day recording.
@@ -36,6 +37,7 @@ final class LiveAssistPanelController {
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false   // the find field and the live text are never part of saved window state
         panel.contentViewController = NSHostingController(rootView: LiveAssistView(model: model))
         // The hosting controller shrinks the window to the view's minimum size, which cut the status line and the
         // Ask field off (seen on the first launch check, 4 Dec 2026): give it its size back.
@@ -43,6 +45,10 @@ final class LiveAssistPanelController {
         panel.setContentSize(NSSize(width: 420, height: Self.minHeight + 100))
         panel.setFrameAutosaveName("LiveAssistPanel")
         if !panel.setFrameUsingName("LiveAssistPanel") { panel.center() }
+        // A size saved before the find row is shorter than the view needs now.
+        if let content = panel.contentView, content.frame.height < Self.minHeight {
+            panel.setContentSize(NSSize(width: content.frame.width, height: Self.minHeight))
+        }
         panel.orderFront(nil)
         self.panel = panel
     }
@@ -60,7 +66,6 @@ private final class LiveAssistNSPanel: NSPanel {
 
 private struct LiveAssistView: View {
     @ObservedObject var model: LiveAssistModel
-    @State private var followTail = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -72,6 +77,10 @@ private struct LiveAssistView: View {
             if let status = model.status {
                 Text(verbatim: status).font(.caption).foregroundStyle(.secondary)
             }
+            if model.asleep {
+                Text(verbatim: DayLiveSleep.pausedLine).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             #if EDITION_DIRECT
             actions
             #endif
@@ -82,6 +91,11 @@ private struct LiveAssistView: View {
             if model.openQuestionOn, let asked = model.openQuestion { openQuestion(asked) }
             if model.talkBalanceOn, let balance = model.talkBalance { talkBalance(balance) }
             if model.cueCardsOn { cards }
+            if model.behind {
+                Text(verbatim: LiveBehindNotice.line).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !model.rows.isEmpty || !model.query.isEmpty { find }
             transcript
             if model.catchUpOn { catchUp }
             if model.askOn { ask }
@@ -177,11 +191,68 @@ private struct LiveAssistView: View {
         }
     }
 
+    /// Find over the whole call, and Copy. Typing only counts and highlights; Return or the arrows move there.
+    private var find: some View {
+        HStack(spacing: 6) {
+            TextField("Find in this call\u{2026}", text: $model.query)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { model.step(1) }
+                .onExitCommand { model.clearSearch() }   // Escape, on this field only
+                .accessibilityLabel("Find in this call")
+            if !model.query.isEmpty {
+                Text(verbatim: LiveTranscriptSearch.counter(model.results.hits, current: model.currentHit))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                Button { model.step(1) } label: { Image(systemName: "chevron.up") }
+                    .help("Older match")
+                    .accessibilityLabel("Older match")
+                    .disabled(model.results.hits.isEmpty)
+                Button { model.step(-1) } label: { Image(systemName: "chevron.down") }
+                    .help("Newer match")
+                    .accessibilityLabel("Newer match")
+                    .disabled(model.results.hits.isEmpty)
+                Button { model.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .help("Clear the search")
+                    .accessibilityLabel("Clear the search")
+            }
+            copyMenu
+        }
+    }
+
+    /// These clicks copy to this Mac's clipboard only (no Universal Clipboard). A Cmd-C on selected text is the
+    /// system's own copy, without that mark.
+    private var copyMenu: some View {
+        Menu(copyMenuTitle) {
+            Button(model.dayScope ? "This Meeting" : "Whole Call") { model.onCopy?(.wholeCall) }
+            ForEach(LiveCatchUp.menuMinutes, id: \.self) { minutes in
+                Button(LiveCatchUp.minutesLabel(minutes)) { model.onCopy?(.lastMinutes(minutes)) }
+            }
+        }
+        .fixedSize()
+        .disabled(model.rows.isEmpty)
+        .help("Copy the live text to this Mac\u{2019}s clipboard")
+    }
+
+    private var copyMenuTitle: String {
+        switch model.copyFeedback?.what {
+        case .wholeCall, .lastMinutes: return model.copyFeedback?.done == true ? "Copied" : "No text"
+        default: return "Copy"
+        }
+    }
+
+    private func copyButton(_ what: LiveAssistModel.Copy, label: String) -> some View {
+        let done = model.copyFeedback == LiveAssistModel.CopyFeedback(what: what, done: true)
+        return Button { model.onCopy?(what) } label: { Image(systemName: done ? "checkmark" : "doc.on.doc") }
+            .buttonStyle(.borderless)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    if (model.dayScope || model.startedLate) && model.rows.isEmpty && model.notice == nil {
+                    if (model.dayScope || model.startedLate) && model.rows.isEmpty && model.notice == nil && !model.asleep {
                         Text("Live text starts now.").font(.callout).foregroundStyle(.secondary)
                     }
                     ForEach(model.rows) { row in
@@ -190,34 +261,71 @@ private struct LiveAssistView: View {
                         case .divider(_, let label): meetingDivider(label)
                         }
                     }
-                    // Follow the newest line only while this bottom row is on screen: a scroll up stops it.
-                    Color.clear.frame(height: 1).id("bottom")
-                        .onAppear { followTail = true }
-                        .onDisappear { followTail = false }
+                    Color.clear.frame(height: 1).id("bottom")   // what following scrolls to
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Follow the newest line until the reader scrolls up (`LiveFollowState`).
+                .background(ScrollPositionReader { model.scrolled(atBottom: $0, movedUp: $1) })
             }
             .frame(minHeight: model.needsModel ? 40 : 120)   // room for the install row at the smallest size
             .onChange(of: model.rows) { _, _ in
-                if followTail { proxy.scrollTo("bottom", anchor: .bottom) }
+                if model.follow.isFollowing { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: model.scrollRequest) { _, request in
+                guard let request else { return }
+                DispatchQueue.main.async {   // after the new rows are laid out
+                    if let id = request.id { proxy.scrollTo(id, anchor: .center) }
+                    else { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {   // over the text: it never moves the layout
+                if let title = model.follow.buttonTitle {
+                    // A solid fill of its own: a prominent button turns see-through in a panel that is not key.
+                    Button { model.latest() } label: {
+                        Text(verbatim: title).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(Color.accentColor))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(title)
+                    .padding(6)
+                }
             }
         }
     }
 
     private func transcriptLine(_ line: LiveAssistModel.Line) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let mark = model.results.marks[line.id]
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             // Two fixed colours from the transcript palette: "me" and the other side. The word stays as text; there
             // is no live matching of individual people. No word and no colour in one room (`LiveRoomMode`).
             if !line.who.isEmpty {
                 Text(verbatim: line.who).font(.caption.bold())
                     .foregroundStyle(Self.whoColour(line.who))
+                    .background(mark?.who == true ? Color(nsColor: .findHighlightColor).opacity(0.5) : Color.clear)
             }
-            Text(verbatim: line.text)
+            highlighted(line.text, words: mark?.words ?? [])
                 .foregroundStyle(line.tentative ? Color.secondary : Color.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // The line a jump went to.
+        .background(line.id == model.currentHit?.id ? Color.accentColor.opacity(0.18) : Color.clear)
+    }
+
+    private func highlighted(_ text: String, words: Set<Int>) -> Text {
+        guard !words.isEmpty else { return Text(verbatim: text) }
+        var out = AttributedString()
+        for segment in LiveTranscriptSearch.segments(text, words: words) {
+            var piece = AttributedString(segment.text)   // literal: no Markdown, no links
+            if segment.isMatch {
+                piece.backgroundColor = Color(nsColor: .findHighlightColor)
+                piece.foregroundColor = Color.black
+            }
+            out += piece
+        }
+        return Text(out)
     }
 
     private func meetingDivider(_ label: String) -> some View {
@@ -236,7 +344,24 @@ private struct LiveAssistView: View {
                 Button("Catch me up") { model.catchUp() }
                     .disabled(!model.canRequest || model.catchUpBusy)
                     .help("Three short lines about the last \(model.catchUpMinutes) minutes, from the local model")
+                Menu {
+                    ForEach(LiveCatchUp.menuMinutes, id: \.self) { minutes in
+                        Button(LiveCatchUp.minutesLabel(minutes)) { model.catchUp(minutes: minutes) }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(!model.canRequest || model.catchUpBusy)
+                .help("Catch me up on the last 1, 5 or 10 minutes")
+                .accessibilityLabel("Catch me up on a chosen stretch")
                 if model.catchUpBusy { ProgressView().controlSize(.small) }
+                if !model.catchUpLines.isEmpty {
+                    Spacer()
+                    copyButton(.catchUp, label: "Copy the catch-up")
+                }
             }
             ForEach(Array(model.catchUpLines.enumerated()), id: \.offset) { _, line in
                 Text(verbatim: "\u{2022} " + line).font(.callout).textSelection(.enabled)
@@ -261,9 +386,77 @@ private struct LiveAssistView: View {
                 if model.askBusy { ProgressView().controlSize(.small) }
             }
             if let answer = model.answer {
-                Text(verbatim: answer).font(.callout).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(verbatim: answer).font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.answerCopyable {
+                        Spacer(minLength: 4)
+                        copyButton(.answer, label: "Copy the answer")
+                    }
+                }
             }
+        }
+    }
+}
+
+/// Where the enclosing scroll view stands, told whenever its visible part moves or changes size. It reads only; the
+/// rule is `LiveFollowState.scrolled`.
+private struct ScrollPositionReader: NSViewRepresentable {
+    let changed: @MainActor (_ atBottom: Bool, _ movedUp: Bool) -> Void
+
+    func makeNSView(context: Context) -> Reader { Reader() }
+    func updateNSView(_ view: Reader, context: Context) { view.changed = changed }
+
+    final class Reader: NSView {
+        var changed: (@MainActor (Bool, Bool) -> Void)?
+        private var tracker = LiveScrollTracker()
+        private var userScrolled = false
+        private var pending = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard window != nil, let scroll = enclosingScrollView else { return }
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(moved(_:)),
+                                                   name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+            // A trackpad, wheel or scroller scroll, and nothing the app does itself.
+            NotificationCenter.default.addObserver(self, selector: #selector(scrolledByUser(_:)),
+                                                   name: NSScrollView.didLiveScrollNotification, object: scroll)
+            // Text can grow without the view moving: look then too, so the heights a move is judged by are current.
+            if let document = scroll.documentView {
+                document.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(moved(_:)),
+                                                       name: NSView.frameDidChangeNotification, object: document)
+            }
+        }
+
+        @objc private func scrolledByUser(_ note: Notification) {
+            userScrolled = true
+            look()
+        }
+
+        @objc private func moved(_ note: Notification) { look() }
+
+        /// Look once the change has settled: in the middle of a resize the view has moved but not yet grown.
+        private func look() {
+            guard !pending else { return }
+            pending = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.settled() }
+            }
+        }
+
+        private func settled() {
+            pending = false
+            guard let scroll = enclosingScrollView, let document = scroll.documentView else { return }
+            let visible = scroll.documentVisibleRect
+            // Distances from the top of the text, whichever way the view counts.
+            let top = document.isFlipped ? visible.minY : document.bounds.height - visible.maxY
+            let seen = tracker.observe(top: top, visible: visible.height, document: document.bounds.height,
+                                       userScrolled: userScrolled)
+            userScrolled = false
+            changed?(seen.atBottom, seen.movedUp)
         }
     }
 }

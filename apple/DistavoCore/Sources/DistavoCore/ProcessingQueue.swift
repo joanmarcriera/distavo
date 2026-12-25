@@ -89,6 +89,13 @@ public struct ProcessingQueue: Equatable, Sendable {
     public func item(_ base: String) -> QueueItem? { items.first { $0.base == base } }
     private func index(_ base: String) -> Int? { items.firstIndex { $0.base == base } }
 
+    /// Recordings (and notes waiting to be regenerated) the queue still has work for: waiting, copying, running or
+    /// deferred. `WorkWavCleanup` leaves their transcription copies alone.
+    public var unfinishedBases: Set<String> {
+        Set(items.filter { $0.state == .waiting || $0.state == .copying || $0.state == .deferred || $0.state.isRunning }
+            .map { Self.regenerateTarget($0.base) ?? $0.base })
+    }
+
     // MARK: Disk sync
 
     /// Reconcile the list with what is on disk. `takenAt` is when the listing

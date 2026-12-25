@@ -81,6 +81,69 @@ It is not a failure: it is set aside like a too-short recording (`.tooshort` mar
 `DayModeDisposal.keptWithoutWords`), with a log line and no notification. The menu lists it with the too-short
 recordings, which can be moved to the Bin from there.
 
+**The word floor.** The same is done for a day session with words but nothing to make a note from, whether deleting
+is on or off (the voice check comes first), unless the owner typed Quick Notes or marked a key moment in it, or it
+has a note already:
+
+- under 15 words in all (`DayModeDisposal.minWordsForNote`, 2026-12-16; reason `keptWithFewWords`);
+- **near-wordless** (2026-12-24): under 100 words in all AND under 8 words a minute of the take
+  (`isNearWordless`). The reason, and the log line, carry the numbers: `day mode: 57 words in 600 s, almost no talk;
+  the recording was kept`. When the take's length cannot be read, only the 15-word rule applies.
+
+The measurement (92 real day-mode takes of 17 to 24 December 2026, counts only): in an empty room the microphone's
+hiss sits between the cutter's gate (0.003 RMS) and its ceiling (0.008), about 200 of every 600 s count as "sound",
+and a 10-minute take is kept every 10 minutes all night (45 in one evening). Loudness cannot separate them (of 58
+takes with under 5 s over the ceiling, two were real meetings of 745 and 955 words with 0 s over it), so
+`DaySessionCutter`'s thresholds and discard rules are unchanged. Words can: the empty-room takes came to 19 to 57
+words in about 600 s (at most 5.7 a minute, invented or stray), 16 of which became notes; real sessions had 9 or
+more words a minute, or 100 or more. So the takes are still recorded, transcribed and kept; they just get no note.
+"Process now" clears the marker, and the same rule sets the session aside again. Ordinary recordings are not
+affected.
+
+## Empty rooms: asking before transcribing (`SpeechGate`, `day_mode.skip_silent_takes`)
+
+Off unless switched on (Settings > Recording > Day mode, "Do not transcribe takes in which nobody speaks"). The word
+floor above needs a transcript first, so an empty room still costs language detection and a transcription. With this
+option a voice-activity detector listens first.
+
+**Detector.** The pyannote segmentation model (FluidAudio, about 6 MB) that the voice check already downloads; no new
+dependency and no download of its own. Without that file (remembered voices never used on this Mac) there is no
+answer and every take is transcribed as before.
+
+**Rule** (header of `SpeechGate.swift`). A run of speech starts at probability 0.8 and lasts until it falls under
+0.65; runs under 0.25 s do not count. "Nobody spoke" only when the runs add up to under 5 s AND the longest is under
+2 s. No answer, an unreadable value, an unknown length or a detector that did not cover the whole take mean
+"unknown": transcribe. "The whole take" is the longer of the recording's own length and the work WAV's, so a work WAV
+cut short by a crash is transcribed, never set aside.
+
+**Which takes.** Only a day-mode take (`.day.json`, permission on this Mac) with no Quick Notes, key moment or
+`takeProtection`, not already kept and without a note. A one-off run with a chosen engine is never gated.
+
+**What happens.** The session is first marked kept in its `.day.json` (if that cannot be saved, the take is
+transcribed as usual), then the take is set aside as `.tooshort` and its recording is **kept**, also with
+`delete_without_my_voice` on (an empty take that would have been deleted after transcription now stays). The log
+line has numbers only. Only "Process now" transcribes it, and it is then never deleted: a Settings save, "Retry
+failed" and "Use local Ollama" leave it set aside. The word floor above still applies: if it gets a note, the note
+says the voices were not checked; if it has too few words, it is set aside again, and like any take set aside by the word
+floor it is then transcribed again by the next Settings save or retry.
+
+**Measured** (2026-12-24, one Mac, read-only: 125 of 168 day takes still had their recording; 43 did not and are not
+measured). "Speech" and "longest" are seconds at the thresholds above.
+
+| Takes | n | Speech min / median / max | Longest run min / median / max | Skipped |
+|---|---|---|---|---|
+| Near-wordless (the word floor's rule), one without a transcript included | 45 | 0 / 0.8 / 80 | 0 / 0.7 / 13.9 | 31 |
+| Short real (under 100 words, 8 or more a minute) | 6 | 17 / 29 / 48 | 3.2 / 6.7 / 12.6 | 0 |
+| Real note (100 words or more) | 74 | 27 / 912 / 7728 | 3.3 / 18 / 75 | 0 |
+
+No real note was within 5.4 times of being skipped, no short real session within 3.4 times. The 14 near-wordless
+takes it lets through are still set aside by the word floor after transcription. The detector ran at about 500 times
+real time. The limits are one Mac and one week of one owner; `SpeechGateMeasureLiveTests` repeats the measurement.
+
+Repeated the same day on the 128 takes then on disk (70.5 h): 0 of 74 real notes and 0 of 6 short real sessions
+skipped, with the same margins; 33 of 48 near-wordless ones skipped. The work WAV's length was within 0.05 s of the
+recording's on every take, so the whole-take check above costs nothing on real files.
+
 ## 3a. What the log says (numbers only)
 
 Added after the first real day (4 Dec 2026), when the verdicts had to be measured again by hand.
@@ -104,6 +167,8 @@ Added after the first real day (4 Dec 2026), when the verdicts had to be measure
   there until someone answers the question on that Mac.
 - `allowed_on`: the date of that answer.
 - `session_silence_minutes`, `delete_without_my_voice` (off unless switched on).
+- `skip_silent_takes` (off unless switched on; "Empty rooms" above). It does something only when the voice model is
+  already on this Mac. A settings file cannot switch it on without a tick.
 
 Without the permission the menu has no day-mode item, the recorder writes no `.day.json`, and the pipeline
 deletes nothing.
@@ -111,7 +176,7 @@ deletes nothing.
 ## 5. Edition gate
 
 All app code of day mode is inside `#if EDITION_DIRECT`: the menu, the Settings section, the recorder's day
-loop and the pipeline hook (`PipelineDeps.dayModeAllowed`, nil elsewhere). The pure logic in DistavoCore is
+loop and the pipeline hooks (`PipelineDeps.dayModeAllowed` and `speechActivity`, nil elsewhere). The pure logic in DistavoCore is
 compiled into every edition and does nothing there. `ops/pre-tag-check.sh`-style gate: the App Store binary
 must not contain the string "Record the Day".
 

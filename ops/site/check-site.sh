@@ -3,14 +3,14 @@
 # Usage: ops/site/check-site.sh        (run from anywhere; exit 0 = all good)
 # Checks: every page parses as HTML; every local href/src resolves under ops/site;
 # no third-party stylesheet/script/image loads (outbound <a> links are fine);
-# hreflang en/ca/es + x-default present on the three landing pages and reciprocal.
+# hreflang en/ca/es/de/nb + x-default present on the five landing pages and reciprocal.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 exec python3 -I - "$ROOT" <<'PY'
 import sys, os, re
 from html.parser import HTMLParser
 root = sys.argv[1]
-pages = {"en": "index.html", "ca": "ca/index.html", "es": "es/index.html"}
+pages = {"en": "index.html", "ca": "ca/index.html", "es": "es/index.html", "de": "de/index.html", "nb": "no/index.html"}
 errors = []
 
 class P(HTMLParser):
@@ -53,7 +53,7 @@ for lang, rel in pages.items():
             pass
         elif not resolve(url, d):
             errors.append("%s: unresolved %s" % (rel, url))
-want = {"en", "ca", "es", "x-default"}
+want = {"en", "ca", "es", "de", "nb", "x-default"}
 for lang, a in alts.items():
     if set(a) != want: errors.append("%s: hreflang set %s" % (lang, sorted(a)))
 ref = alts.get("en")

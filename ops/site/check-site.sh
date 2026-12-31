@@ -10,7 +10,7 @@ exec python3 -I - "$ROOT" <<'PY'
 import sys, os, re
 from html.parser import HTMLParser
 root = sys.argv[1]
-pages = {"en": "index.html", "ca": "ca/index.html", "es": "es/index.html", "de": "de/index.html", "fr": "fr/index.html", "nl": "nl/index.html"}
+pages = {"en": "index.html", "ca": "ca/index.html", "es": "es/index.html", "de": "de/index.html", "fr": "fr/index.html", "nl": "nl/index.html", "da": "da/index.html"}
 errors = []
 
 class P(HTMLParser):

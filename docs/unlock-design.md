@@ -68,17 +68,17 @@ the price is switched to free some time later. Everybody who buys in between has
 app takes them for free users and asks them to pay again. The reverse order is no better: price to free first, and
 everybody who downloads the old version gets everything for ever.
 
-**The order that harms no buyer** uses two versions, V then W, with V < W (for example 1.28.0 and 1.29.0; both to be
-confirmed, the constant now says 1.29.0):
-
-V is **1.28.0** and W is **1.29.0**. Steps marked (owner) are clicks in App Store Connect.
+**The order that harms no buyer** uses two versions, V (**1.28.0**) then W (**1.29.0**, the constant). Steps marked (owner) are clicks in App Store Connect.
 
 1. When 1.27.0 has left review: `scripts/setup-unlock-purchase.py --go` creates the purchase from `apple/metadata/unlock.json`.
-2. Tag **V**, flag on, constant = W, **still paid**. The workflow uploads it and stops after attaching the build. (owner) On the
+2. Tag **V**, flag on, constant = W, **still paid**. The workflow uploads it and stops after attaching the build.
+   `scripts/setup-appstore-listing.py` then sends the store texts, while the version can still be changed. (owner) On the
    page of version 1.28.0, under In-App Purchases and Subscriptions, add "Distavo Unlock", then Add for Review and Submit. Apple
    takes a first purchase only this way; its API does not. In production everybody on V has an original version below W and is
    unlocked, so buyers of V see no limit. In review the sandbox shows the limit and the purchase (`review-notes.txt`).
-3. When V is live and the purchase is approved: tag **W**. It is submitted with `--release MANUAL`, so once approved it waits.
+3. When V is live and the purchase is approved: tag **W**. The workflow stops after attaching the build here too, because
+   Apple copies the old store texts, which say "one purchase". Send the new ones with `scripts/setup-appstore-listing.py`, then run
+   `scripts/submit-appstore-review.py --until submit --release MANUAL`. Once approved, W waits.
 4. When W is approved and waiting: (owner) change the price of the app to free. Wait until the store shows it as free in every
    country, at least 24 hours. Schedule no price increase.
 5. (owner) Release **W**. From here on new downloads start on the 10 free notes. Publish the website texts the same day.

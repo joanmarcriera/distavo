@@ -1,0 +1,8 @@
+{
+  "name": "Distavo: Meeting-Notizen",
+  "subtitle": "Protokolle lokal auf dem Mac",
+  "promotionalText": "Besprechungen auf Deutsch, auf deinem Mac transkribiert. Ein lokales Modell schreibt das Protokoll mit Entscheidungen und Aufgaben. Einmal zahlen, kein Abo.",
+  "keywords": "transkription,transkribieren,besprechung,protokoll,aufnahme,diktat,zusammenfassung,ollama,ki,privat",
+  "description": "Besprechungsnotizen auf Deutsch, direkt auf deinem Mac.\n\nDistavo macht aus einer Aufnahme eine geordnete Notiz: Transkript mit getrennten Sprechern, Zusammenfassung, Entscheidungen, Aufgaben und offene Fragen. Nimm mit einem Klick auf, oder lege eine Audio- oder Videodatei in einen Ordner.\n\nSPRACHEN\n• Schnelle Engine: 25 europäische Sprachen, auch Deutsch\n• Whisper für alle anderen\n• Modelle des Barcelona Supercomputing Center für Katalanisch, Spanisch, Galicisch und Baskisch (ab 16 GB Speicher)\n\nPRIVAT VON ANFANG AN\n• Die Transkription läuft auf dem Mac\n• Zusammenfassungen schreibt ein Modell in Ollama, kostenlos, auf deinem Mac oder in deinem Netzwerk\n• Keine Konten, keine Telemetrie\n\nBenötigt macOS 14 oder neuer und Apple Silicon. Einmaliger Kauf, kein Abo. Die Oberfläche der App ist auf Englisch.",
+  "marketingUrl": "https://distavo.com/de/"
+}

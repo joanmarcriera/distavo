@@ -1,0 +1,8 @@
+{
+  "name": "Distavo : notes de réunion",
+  "subtitle": "Français ou anglais, sur Mac",
+  "promotionalText": "Réunion en français, compte rendu en anglais, ou l'inverse. La transcription se fait sur votre Mac. Achat unique, sans abonnement.",
+  "keywords": "transcription,transcrire,compte,rendu,procès-verbal,bilingue,résumé,ia,ollama,privé,audio,dictée",
+  "description": "Une réunion en français, un compte rendu en anglais. Ou l'inverse.\n\nDistavo transforme un enregistrement en note claire : transcription avec les voix séparées, résumé, décisions, tâches et questions ouvertes, dans la langue que vous choisissez. Enregistrez d'un clic, ou déposez un fichier audio ou vidéo dans un dossier.\n\nCONFIDENTIEL PAR CONCEPTION\n• La transcription se fait sur votre Mac\n• Le compte rendu est rédigé par un modèle dans Ollama, gratuit, sur votre Mac ou sur votre réseau\n• Aucun compte, aucune télémétrie, aucun robot dans l'appel\n\nLANGUES\n• Moteur rapide pour 25 langues européennes, dont le français\n• Whisper pour les autres\n• Vous choisissez la langue du compte rendu : celle de la réunion ou une autre\n\nNécessite macOS 14 ou plus récent et Apple Silicon. Achat unique, sans abonnement. L'interface de l'app est en anglais.",
+  "marketingUrl": "https://distavo.com/fr/"
+}

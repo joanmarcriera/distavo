@@ -97,6 +97,10 @@ check "AppStore xcconfig does not define EDITION_DIRECT or DONATE_ENABLED" \
   bash -c '! grep -E "EDITION_DIRECT|DONATE_ENABLED" apple/configs/AppStore.xcconfig | grep -v "^ *//" | grep -q .'
 check "Setapp xcconfig does not define EDITION_DIRECT" \
   bash -c '! grep -E "EDITION_DIRECT" apple/configs/Setapp.xcconfig | grep -v "^ *//" | grep -q .'
+# The one-time unlock is a prototype (docs/unlock-design.md): off everywhere, and in the App Store target only.
+check "the unlock prototype is off by default" grep -Eq '^DISTAVO_UNLOCK_FLAG =[[:space:]]*$' apple/configs/AppStore.xcconfig
+check "Direct and Setapp xcconfigs do not mention the unlock" \
+  bash -c '! grep -qE "UNLOCK" apple/configs/Direct.xcconfig apple/configs/Setapp.xcconfig'
 check "AppStore entitlements are sandboxed" grep -A1 "com.apple.security.app-sandbox" apple/Distavo-AppStore.entitlements
 
 [[ "$MODE" == static ]] && { echo "== static only: $FAILS failure(s)"; [[ $FAILS -eq 0 ]]; exit; }
@@ -156,6 +160,9 @@ for edition in Direct Setapp AppStore; do
     grep -q -e "Record the Day" -e "Allow on This Mac" -e "IOPlatformExpertDevice" "$DAY" \
       && fail "$edition contains day-mode UI" || ok "$edition: no day-mode UI"
   fi
+  # The one-time unlock prototype (docs/unlock-design.md): no edition ships its purchase screens.
+  grep -q -e "Restore Purchases" -e "free notes left" "$DAY" \
+    && fail "$edition contains the unlock UI" || ok "$edition: no unlock UI"
 done
 
 echo "== $FAILS failure(s)"

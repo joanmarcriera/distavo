@@ -234,6 +234,16 @@ final class WaitingTranscriptTests: XCTestCase {
         XCTAssertEqual(rig.transcribed.count, 3, "a change of summariser is no reason")
     }
 
+    /// Day mode promises that nothing of a deleted session stays.
+    func testDeletingADaySessionTakesTheKeptAnswerWithIt() async throws {
+        let rig = try Rig(); rig.reachable = false
+        await rig.run()
+        XCTAssertTrue(WaitingTranscript.exists(workDir: rig.work, base: "demo"))
+        try DayModeDisposal.delete(source: rig.recording, base: "demo", workDir: rig.work)
+        let left = try FileManager.default.contentsOfDirectory(atPath: rig.work.path).filter { $0.hasPrefix("demo") }
+        XCTAssertEqual(left, [])
+    }
+
     // MARK: The unlock and variants
 
     func testFreeNotesUsedUpMeanwhileEndsAsAHeldNoteCountedOnce() async throws {

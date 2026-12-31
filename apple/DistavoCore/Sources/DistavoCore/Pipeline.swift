@@ -760,6 +760,7 @@ public enum Pipeline {
                         return ProcessResult(status: .failed, base: base, message: cleanMessage(error))
                     }
                     LongRecording.removeCaches(workDir: workDir, base: base)
+                    WaitingTranscript.remove(workDir: workDir, base: base)
                     DayModeLedger.record(.init(start: started ?? Date(), seconds: seconds, reason: reason), workDir: workDir)
                     state.clearProcessing(base); state.clearDeferred(base)
                     var deleted = ProcessResult(status: .skipped, base: base, message: DayModeDisposal.message(reason))
@@ -820,6 +821,7 @@ public enum Pipeline {
                                                     dayMode: dayModeNote)
             if clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 LongRecording.removeCaches(workDir: workDir, base: base)   // nothing in them worth resuming
+                WaitingTranscript.remove(workDir: workDir, base: base)
                 if isDaySession {
                     // A day session that was KEPT and has no words (deleting is off, the owner's notes protect
                     // it, or it was kept on an earlier run). Nothing went wrong, so it is not "failed": it is
@@ -850,6 +852,7 @@ public enum Pipeline {
                 }
                 if let setAside {
                     LongRecording.removeCaches(workDir: workDir, base: base)
+                    WaitingTranscript.remove(workDir: workDir, base: base)
                     state.markTooShort(base, setAside, fileSize: DistavoState.fileSize(path))
                     var kept = ProcessResult(status: .tooShort, base: base, message: setAside)
                     kept.dayModeCheck = dayModeCheck; kept.dayModeNoWords = true

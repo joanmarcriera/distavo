@@ -18,7 +18,7 @@ This flow needs no account and involves no telemetry. The App Store build links 
 
 On a review machine with less than 16 GB of memory, the two Catalan/Spanish models are hidden from the model picker by design (they are not offered, not merely disabled) since they do not run acceptably below that.
 
-1.28.0 — one-time unlock (in-app purchase uk.co.riera.distavo.unlock, submitted with this version):
+One-time unlock (in-app purchase uk.co.riera.distavo.unlock). 1.29.0 is the first version offered as a free download:
 
 Where to find it: Settings -> General -> "Distavo unlock" shows the price, Unlock and Restore Purchases. Recording and transcription are free without limit, and the first 10 notes are free. After that a new recording is still transcribed and its transcript can be opened; its note is written once the purchase is made. The purchase can be made at any time, so you do not need to write 10 notes to test it.
 

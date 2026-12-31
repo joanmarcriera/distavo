@@ -226,6 +226,8 @@ def setup_version(client: AscClient, version: dict, listing: dict, languages: di
 # Distavo's retail price. Set 2026-09-06, replacing the original free listing, so
 # the Mac App Store, the Setapp reference price and distavo.com all agree — Setapp
 # will not consider an app with no stated price (see docs/setapp-submission.md).
+# From 1.29.0 the app is a free download and this is the price of the one-time unlock (apple/metadata/unlock.json).
+# setup_price() never touches a price that exists, so it cannot put the app back on sale at this price.
 RETAIL_PRICE_USD = "29.00"
 
 

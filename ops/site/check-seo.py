@@ -21,7 +21,7 @@ from xml.dom import minidom
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 BASE = "https://distavo.com"
 LANDING = {"index.html": "/", "ca/index.html": "/ca/", "es/index.html": "/es/",
-           "de/index.html": "/de/"}
+           "de/index.html": "/de/", "fr/index.html": "/fr/", "nl/index.html": "/nl/", "da/index.html": "/da/"}
 HTML_MAX, ASSETS_MAX, TITLE_MAX, DESC_MAX = 60 * 1024, 250 * 1024, 60, 160
 failures = []
 
@@ -115,7 +115,7 @@ def check_sitemap(indexable):
             fail("sitemap.xml", f"missing {url}")
         elif rel in LANDING:
             want = {"en": BASE + "/", "ca": BASE + "/ca/", "es": BASE + "/es/",
-                    "de": BASE + "/de/", "x-default": BASE + "/"}
+                    "de": BASE + "/de/", "da": BASE + "/da/", "fr": BASE + "/fr/", "nl": BASE + "/nl/", "da": BASE + "/da/", "x-default": BASE + "/"}
             if urls[url] != want:
                 fail("sitemap.xml", f"{url} alternates are {urls[url]}, wanted {want}")
     for loc in urls:

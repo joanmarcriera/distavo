@@ -6,6 +6,9 @@
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>
@@ -14,6 +17,9 @@
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>
@@ -22,6 +28,9 @@
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>
@@ -30,7 +39,46 @@
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
     <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
+  </url>
+  <url>
+    <loc>https://distavo.com/da/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
+    <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
+  </url>
+  <url>
+    <loc>https://distavo.com/fr/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
+    <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
+  </url>
+  <url>
+    <loc>https://distavo.com/nl/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
+    <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://distavo.com/fr/"/>
+    <xhtml:link rel="alternate" hreflang="nl" href="https://distavo.com/nl/"/>
+    <xhtml:link rel="alternate" hreflang="da" href="https://distavo.com/da/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
+  </url>
+  <url>
+    <loc>https://distavo.com/two-languages/</loc>
   </url>
   <url>
     <loc>https://distavo.com/setup/</loc>

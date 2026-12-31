@@ -80,7 +80,7 @@ a {
 }
 
 .nav-links a.nav-buy {
-  color: var(--blue);
+  color: #1e45c8;
   font-weight: 700;
   white-space: nowrap;
 }

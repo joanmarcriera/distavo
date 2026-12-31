@@ -50,7 +50,7 @@
     <p>These are suggestions, not guarantees. <a href="/setup/">The setup page</a> gives each download size and its source.</p>
 
     <h2>3. Connect Distavo</h2>
-    <p>In Distavo's Settings, find the Ollama server fields. For Ollama on the same Mac the address is <code>http://127.0.0.1:11434</code>. In "Server model", type the exact name you pulled. A new install expects <code>gemma4:26b</code>, so change it if you pulled another one. For another computer, type its address and allow Local Network access when macOS asks. Then press Test connection.</p>
+    <p>In Distavo's Settings, find the Ollama server fields. For Ollama on the same Mac the address is <code>http://127.0.0.1:11434</code>. In "Server model", type the exact name you pulled. A new install expects <code>gemma4:26b</code>, so change it if you pulled another one. For another computer, type its address and allow Local Network access when macOS asks. By default Ollama only answers on its own computer, so on that computer set <code>OLLAMA_HOST</code> to open it to your network (see the <a href="https://github.com/ollama/ollama/blob/main/docs/faq.mdx">Ollama FAQ</a>), and only on a network you trust. Then press Test connection in the Connections settings.</p>
 
     <h2>What a note contains</h2>
     <p>The note is a Markdown file in a folder you choose. With the standard layout it has:</p>

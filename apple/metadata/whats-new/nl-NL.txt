@@ -1,0 +1,2 @@
+• Deadlines worden betrouwbaarder berekend: 'vrijdagmiddag', 'voor het einde van de maand' en dergelijke geven de juiste dag, in de taal van de vergadering.
+• Settings, General laat zien dat jouw versie alles bevat. Heb je Distavo gekocht, dan verandert er niets voor je.

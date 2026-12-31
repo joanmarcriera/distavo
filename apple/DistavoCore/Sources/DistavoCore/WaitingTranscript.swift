@@ -89,10 +89,14 @@ struct WaitingTranscript {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Everything that changes what the engine hears. Replacement rules are applied to its answer in every run.
-    static func settings(_ config: TranscribeConfig, workDir: URL, base: String) -> String {
+    /// What changes the engine's answer for this recording. Left out: the steps applied to the answer in every run
+    /// (replacements, spelling of terms, voices, channels), and the global vocabulary, which "Learn from this transcript"
+    /// extends: that must not transcribe every other waiting recording again. This meeting's own terms count.
+    static func settings(_ config: TranscribeConfig, meetingTerms: [String], workDir: URL, base: String) -> String {
         var config = LanguageOverride.applying(to: config, workDir: workDir, wavBase: base)
-        config.replacements = []
+        config.replacements = []; config.replacementPacks = []; config.fuzzyVocabulary = false
+        config.voiceProfiles = false; config.channelSpeakers = false
+        config.vocabulary = meetingTerms
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return (try? encoder.encode(config)).map { String(decoding: $0, as: UTF8.self) } ?? ""

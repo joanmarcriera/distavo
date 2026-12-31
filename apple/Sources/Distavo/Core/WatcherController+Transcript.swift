@@ -31,7 +31,7 @@ extension WatcherController {
             resummarise: { [weak self] base in
                 guard let self else { return (false, "Distavo is closing.") }
                 // No note yet: the first one is written by an ordinary run, from the transcript as it is now.
-                if self.transcriptsWaiting.contains(base) {
+                if self.transcriptsWaiting.contains(base), self.store()?.isProcessing(base) == false {
                     self.store()?.clearDeferred(base)
                     Task { await self.scanOnce() }
                     return (false, "The note is still to be written. Distavo writes it from this transcript when it can reach the summary model.")

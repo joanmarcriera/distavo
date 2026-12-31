@@ -231,7 +231,9 @@ final class WaitingTranscriptTests: XCTestCase {
         XCTAssertEqual(rig.transcribed.count, 3)
         rig.cfg.summarise.backend = "local"
         await rig.run()
-        XCTAssertEqual(rig.transcribed.count, 3, "a change of summariser is no reason")
+        rig.cfg.transcribe.vocabulary = ["Tankmate"]; rig.cfg.transcribe.fuzzyVocabulary = true
+        await rig.run()
+        XCTAssertEqual(rig.transcribed.count, 3, "a change of summariser or of the general word list is no reason")
     }
 
     /// Day mode promises that nothing of a deleted session stays.
@@ -260,6 +262,29 @@ final class WaitingTranscriptTests: XCTestCase {
         XCTAssertEqual(done.status, .done, done.message)
         XCTAssertEqual(rig.transcribed.count, 1)
         XCTAssertEqual(rig.written, ["demo"])
+    }
+
+    /// No scan returns to a variant: a model that is not there has to be said at once.
+    func testAVariantWhoseModelIsMissingFailsWithItsMessage() async throws {
+        let rig = try Rig()
+        rig.failure = RetryableDependencyError("Ollama does not have the model big yet", server: "Ollama")
+        let r = await Pipeline.processOne(path: rig.recording, config: rig.cfg, deps: rig.deps(), stableChecks: 1, stableDelay: 0,
+                                          variant: ProcessVariant(suffix: "big", transcribe: rig.cfg.transcribe))
+        XCTAssertEqual(r.status, .failed)
+        XCTAssertTrue(r.message.contains("does not have the model"))
+    }
+
+    /// (A name given by a remembered voice and taken back is filtered in `processOne`; no test here has voices.)
+    func testSpeakersRenamedWhileWaitingStayRenamed() async throws {
+        let rig = try Rig(); rig.reachable = false
+        await rig.run()
+        try "Berta: hello there everyone\n".write(to: rig.transcript(), atomically: true, encoding: .utf8)
+        try SpeakerNames(names: ["SPEAKER_00": "Berta"], byVoice: []).encoded()
+            .write(to: SpeakerNames.url(workDir: rig.work, base: "demo"))
+        rig.reachable = true
+        let done = await rig.run()
+        XCTAssertEqual(done.status, .done, done.message)
+        XCTAssertEqual(SpeakerNames.load(workDir: rig.work, base: "demo")?.names, ["SPEAKER_00": "Berta"])
     }
 
     func testAVariantStillWaitsUntranscribed() async throws {

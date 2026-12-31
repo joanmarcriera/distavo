@@ -555,7 +555,7 @@ public enum Pipeline {
         let participants = hints?.participants?.trimmingCharacters(in: .whitespacesAndNewlines)
         let calendarAttendees = CalendarLookup.promptAttendees(participants: participants, match: calendarMatch, config: config)
 
-        let transcribeSettings = WaitingTranscript.settings(transcribeConfig, workDir: workDir, base: base)
+        let transcribeSettings = WaitingTranscript.settings(transcribeConfig, meetingTerms: meetingTerms, workDir: workDir, base: base)
         let saved = isWaiting ? waiting?.start(settings: transcribeSettings, workDir: workDir, base: base) : nil
         let corrected = saved?.correctedText   // the owner's own transcript: read, never rewritten
         if let summariserAway, saved != nil {
@@ -681,8 +681,8 @@ public enum Pipeline {
             // #6759: a long recording goes to the engine in bounded parts (memory and CoreML buffers grew with the
             // length of the file; 4 h 21 min aborted the app), then the parts are stitched back together.
             let longParts = LongRecording.plan(wav: wavPath)
-            // One plain assignment per branch (see `noteDate` below about awaits inside conditional expressions).
-            var result: [String: Any]
+            // Initialised, then assigned: see `noteDate` below about an await in the branch that initialises a variable.
+            var result: [String: Any] = [:]
             if saved != nil, let answer = WaitingTranscript.result(workDir: workDir, base: base) {
                 result = answer
             } else if longParts.isEmpty {
@@ -793,7 +793,12 @@ public enum Pipeline {
             // without one does the name on the configured owner label stand.
             // Nobody else's name ever becomes the owner: if the configured owner label was recognised as another
             // person, the owner is simply not identified in this recording.
-            let voicePeople = Array(Set(voiceNames.values)).sorted()   // two labels can be one person (parts)
+            var voicePeople = Array(Set(voiceNames.values)).sorted()   // two labels can be one person (parts)
+            if corrected != nil {   // a name the owner took back while the note waited stays out of it
+                let names = Set((SpeakerNames.load(workDir: workDir, base: base)?.names ?? [:]).values)
+                voicePeople = voicePeople.filter(names.contains)
+                voicesByTeam = voicesByTeam.filter(names.contains)
+            }
             let ownerByVoice = voicePeople.first { VoiceRecognition.isOwner($0, noteOwner: config.noteOwner) }
             // #3950: the vocabulary cannot reach an engine without a prompt (Parakeet): snap near-miss spellings in
             // the finished text instead. The rules ride the ordinary replacement map, after the user's own.
@@ -1279,7 +1284,7 @@ public enum Pipeline {
             state.markDone(base)
             if isFirstNote { await deps.noteGate?.noteWritten(sourceBase) }
             var message = "note written"
-            if !voiceNames.isEmpty {
+            if !voicePeople.isEmpty {
                 message += "; voices recognised: " + voicePeople.joined(separator: ", ")
             }
             // Compaction makes the take mono; with channel speakers on, a reprocess needs the stereo original.
@@ -1291,6 +1296,11 @@ public enum Pipeline {
                                  notePath: notePath, transcriptPath: transcriptPath,
                                  detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode))
         } catch let retry as RetryableDependencyError {
+            // No scan picks a variant up again, so waiting would be the end of it without a word.
+            if variant != nil {
+                state.markFailed(base, retry.message)
+                return ProcessResult(status: .failed, base: base, message: retry.message)
+            }
 
             // I2: grow the wait with each consecutive deferral (60 s, 120 s,
             // 240 s, … capped at 1800 s) instead of retrying on every scan —

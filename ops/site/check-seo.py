@@ -3,7 +3,7 @@
 
 Usage:   python3 -I ops/site/check-seo.py [SITE_ROOT]      (default: the directory of this file)
 Exit:    0 and last line "SEO OK" (after a sizes table) when clean; 1 and "SEO FAIL (K failures)" otherwise.
-Checks:  sitemap.xml parses and lists every indexable page, with xhtml:link alternates (en/ca/es/x-default)
+Checks:  sitemap.xml parses and lists every indexable page, with xhtml:link alternates (en/ca/es/de/x-default)
          on the landing pages; robots.txt allows all and names the sitemap; per page: unique <title> <= 60,
          meta description <= 160, canonical equal to the page's own URL, og:title + og:description, JSON-LD
          SoftwareApplication on landing pages (valid JSON, name, operatingSystem, applicationCategory; an
@@ -20,7 +20,8 @@ from xml.dom import minidom
 
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 BASE = "https://distavo.com"
-LANDING = {"index.html": "/", "ca/index.html": "/ca/", "es/index.html": "/es/"}
+LANDING = {"index.html": "/", "ca/index.html": "/ca/", "es/index.html": "/es/",
+           "de/index.html": "/de/"}
 HTML_MAX, ASSETS_MAX, TITLE_MAX, DESC_MAX = 60 * 1024, 250 * 1024, 60, 160
 failures = []
 
@@ -113,7 +114,8 @@ def check_sitemap(indexable):
         if url not in urls:
             fail("sitemap.xml", f"missing {url}")
         elif rel in LANDING:
-            want = {"en": BASE + "/", "ca": BASE + "/ca/", "es": BASE + "/es/", "x-default": BASE + "/"}
+            want = {"en": BASE + "/", "ca": BASE + "/ca/", "es": BASE + "/es/",
+                    "de": BASE + "/de/", "x-default": BASE + "/"}
             if urls[url] != want:
                 fail("sitemap.xml", f"{url} alternates are {urls[url]}, wanted {want}")
     for loc in urls:

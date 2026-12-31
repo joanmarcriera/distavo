@@ -20,11 +20,26 @@ public enum ActionItemsPrompt {
     /// The strict one-line format the Tasks section asks for.
     public static let taskFormat = "- [ ] <task> — owner: <name or unassigned>; due: <YYYY-MM-DD or none>"
 
+    static let dateDueFormat = "due: <YYYY-MM-DD or none>"
+    static let dateDueRule = "Use a due date only when the transcript states or clearly implies one (resolve relative dates from the recording date), otherwise \"due: none\"."
+    static let spokenDueFormat = "due: <the day exactly as spoken, or none>"
+    /// With `summarise.resolve_relative_dates` on, the model copies the words and `SpokenDue` works the date out.
+    static let spokenDueRule = "For the due part, copy the words that say when, exactly as spoken and in the language spoken (a weekday, \"tomorrow\", \"next week\", a day and month). Do not translate them and do not turn them into a date: the app works the date out. Keep the day and the time together: from \"I'll phone on Monday, after lunch\" write \"on Monday, after lunch\", never only \"after lunch\". If the transcript gives no day for the action, write \"due: none\"."
+
+    static let factsFirstActionRule = "- Extract action items only where there is evidence in the transcript."
+    static let spokenDeadlineRule = "In a Deadline column, copy the words that say when, exactly as spoken and in the language spoken, and add no date to them: the app adds it. Keep the day and the time together: from \"I'll phone on Monday, after lunch\" write \"on Monday, after lunch\", never only \"after lunch\". If the transcript gives no day, write \"none stated\"."
+
+    /// The Tasks instructions of a built prompt, or its Deadline column, asking for the spoken words instead of a date.
+    static func askForSpokenDue(_ prompt: String) -> String {
+        prompt.replacingOccurrences(of: factsFirstActionRule, with: factsFirstActionRule + " " + spokenDeadlineRule)
+            .replacingOccurrences(of: dateDueFormat, with: spokenDueFormat).replacingOccurrences(of: dateDueRule, with: spokenDueRule)
+    }
+
     static var tasksSection: SummaryTemplate.Section {
         .init(heading: tasksHeading, instruction: """
         One Markdown checkbox per action the transcript gives evidence for, exactly one line each, in this format:
         \(taskFormat)
-        Name the owner as a person (or the note owner), never a speaker label. Use a due date only when the transcript states or clearly implies one (resolve relative dates from the recording date), otherwise "due: none". Do not use a table. If there are no actions, write "none stated".
+        Name the owner as a person (or the note owner), never a speaker label. \(dateDueRule) Do not use a table. If there are no actions, write "none stated".
         """)
     }
 

@@ -173,6 +173,9 @@ public struct NoteContext: Equatable, Sendable {
     /// `summarise.verify_steps` on an Ollama target (`StepVerifier`, D059): the prompt asks for a quote per plan
     /// step and the note is checked. false = prompt and note byte-identical.
     public var verifySteps: Bool = false
+    /// `summarise.resolve_relative_dates` on an Ollama target: the prompt lists the coming days with their dates
+    /// (`Prompt.dayTable`) and asks for each task's due day in the words spoken (`SpokenDue`). false = byte-identical.
+    public var spokenDays: Bool = false
     /// Facts-first only: write a ledger of at most this many rows and put the notes first in priority
     /// (`SummaryCompleteness`, the one retry after an answer that never got past its ledger). nil = the prompt is byte-identical.
     public var ledgerRowCap: Int?
@@ -204,7 +207,7 @@ public struct NoteContext: Equatable, Sendable {
                      noteLanguage: noteLanguage, customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees,
                      template: template, scratchpad: scratchpad,
                      truncated: recordingMayBeTruncated, pinOwnerName: pinOwnerName, verifySteps: verifySteps,
-                     ledgerRowCap: ledgerRowCap, ledgerless: ledgerless)
+                     ledgerRowCap: ledgerRowCap, ledgerless: ledgerless, spokenDays: spokenDays)
     }
 }
 
@@ -908,7 +911,10 @@ public enum Pipeline {
             context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase, segments: timedForNote?.segments ?? [])
             context.pinOwnerName = config.summarise.nameCheck
             // D059: only the Ollama prompt asks for the quotes, so only its notes are checked.
-            if case .ollama = target { context.verifySteps = config.summarise.verifySteps }
+            if case .ollama = target {
+                context.verifySteps = config.summarise.verifySteps
+                context.spokenDays = config.summarise.resolveRelativeDates
+            }
             // #6759: "transcribed in N parts" and any part that is missing, whatever engine ran.
             context.summaryNotes += (result[LongRecording.notesKey] as? [String]) ?? []
             // Key moments (#2950) are the owner's own live markers: they belong in every note, also the

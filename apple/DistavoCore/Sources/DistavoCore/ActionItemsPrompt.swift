@@ -26,9 +26,13 @@ public enum ActionItemsPrompt {
     /// With `summarise.resolve_relative_dates` on, the model copies the words and `SpokenDue` works the date out.
     static let spokenDueRule = "For the due part, copy the words that say when, exactly as spoken and in the language spoken (a weekday, \"tomorrow\", \"next week\", a day and month). Do not translate them and do not turn them into a date: the app works the date out. If the transcript gives no day for the action, write \"due: none\"."
 
-    /// The Tasks instructions of a built prompt, asking for the spoken words instead of a date.
+    static let factsFirstActionRule = "- Extract action items only where there is evidence in the transcript."
+    static let spokenDeadlineRule = "In a Deadline column, copy the words that say when, exactly as spoken and in the language spoken, and add no date to them: the app adds it. If the transcript gives no day, write \"none stated\"."
+
+    /// The Tasks instructions of a built prompt, or its Deadline column, asking for the spoken words instead of a date.
     static func askForSpokenDue(_ prompt: String) -> String {
-        prompt.replacingOccurrences(of: dateDueFormat, with: spokenDueFormat).replacingOccurrences(of: dateDueRule, with: spokenDueRule)
+        prompt.replacingOccurrences(of: factsFirstActionRule, with: factsFirstActionRule + " " + spokenDeadlineRule)
+            .replacingOccurrences(of: dateDueFormat, with: spokenDueFormat).replacingOccurrences(of: dateDueRule, with: spokenDueRule)
     }
 
     static var tasksSection: SummaryTemplate.Section {

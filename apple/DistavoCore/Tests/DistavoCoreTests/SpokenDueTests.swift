@@ -37,6 +37,35 @@ final class SpokenDueTests: XCTestCase {
         XCTAssertEqual(due("Friday at 14:30"), "2026-10-16")
     }
 
+    func testPartsOfTheDay() {
+        for (words, language, day) in [
+            ("tomorrow morning", "en", 15), ("Friday afternoon", "en", 16), ("end of day Friday", "en", 16), ("first thing tomorrow", "en", 15),
+            ("demain matin", "fr", 15), ("vendredi après-midi", "fr", 16), ("vendredi en fin de journée", "fr", 16),
+            ("mañana por la mañana", "es", 15), ("el viernes por la mañana", "es", 16), ("el viernes por la tarde", "es", 16),
+            ("demà al matí", "ca", 15), ("divendres a la tarda", "ca", 16), ("dimarts a primera hora", "ca", 20),
+            ("morgen früh", "de", 15), ("Freitagnachmittag", "de", 16), ("Freitag morgen", "de", 16), ("morgen Nachmittag", "de", 15),
+            ("vrijdagmiddag", "nl", 16), ("morgenochtend", "nl", 15), ("dinsdagochtend om tien uur", "nl", 20),
+            ("i morgen tidlig", "nb", 15), ("fredag ettermiddag", "nb", 16), ("domani mattina", "it", 15), ("sexta-feira de manhã", "pt", 16),
+        ] { XCTAssertEqual(due(words, language), "2026-10-\(day)", "\(language) \(words)") }
+    }
+
+    func testTheDeadlineColumnKeepsTheWordsAndGetsTheDate() {
+        let date = ISO8601DateFormatter().date(from: "2026-10-14T13:00:00Z")!
+        let note = """
+        | Action | Owner | Deadline | Evidence | Confidence |
+        |---|---|---|---|---|
+        | Foto's sturen | Bram | dinsdag | "ik stuur de foto's dinsdag" | High |
+        | Bellen | Ana | volgende vrijdag | "volgende vrijdag" | High |
+
+        | Priority | Next move | Timebox |
+        |---|---|---|
+        | 1 | Bellen | dinsdag |
+        """
+        let out = SpokenDue.resolve(note: note, recordingDate: date, timeZone: tz, languages: ["nl"])
+        XCTAssertEqual(out, note.replacingOccurrences(of: "| Bram | dinsdag |", with: "| Bram | dinsdag (Tue 20 Oct 2026) |"))
+        XCTAssertEqual(SpokenDue.resolve(note: out, recordingDate: date, timeZone: tz, languages: ["nl"]), out)
+    }
+
     func testDayAndMonthTakeTheNextYearWhenNeeded() {
         XCTAssertEqual(due("mardi 19 janvier", "fr", month: 12, day: 31), "2027-01-19")
         XCTAssertEqual(due("mandag 18.1.", "nb", month: 12, day: 31), "2027-01-18")
@@ -49,8 +78,8 @@ final class SpokenDueTests: XCTestCase {
     func testDoubtLeavesTheWords() {
         for (words, language) in [
             ("next Friday", "en"), ("Friday week", "en"), ("Monday or Tuesday", "en"), ("not Friday", "en"), ("Friday 23", "en"),
-            ("end of the quarter", "en"), ("in two weeks", "en"), ("every Friday", "en"), ("the day after tomorrow", "en"),
-            ("volgende vrijdag", "nl"), ("overmorgen", "nl"), ("Freitag morgen", "de"), ("übermorgen", "de"),
+            ("end of the quarter", "en"), ("in two weeks", "en"), ("every Friday", "en"), ("the day after tomorrow", "en"), ("the day before Friday", "en"), ("after Friday", "en"), ("après vendredi", "fr"), ("end of the week", "en"),
+            ("volgende vrijdag", "nl"), ("overmorgen", "nl"), ("übermorgen", "de"),
             ("vendredi prochain", "fr"), ("lundi 19 janvier", "fr"), ("31 February", "en"), ("none", "en"), ("2026-11-02", "en"),
         ] { XCTAssertEqual(due(words, language), words) }
     }
@@ -82,6 +111,15 @@ final class SpokenDueTests: XCTestCase {
             XCTAssertFalse(prompt(false, style).contains(ActionItemsPrompt.spokenDueRule))
             XCTAssertFalse(prompt(true, style, date: nil).contains(ActionItemsPrompt.spokenDueRule), "no date to count from")
         }
+    }
+
+    func testTheDeadlineColumnIsAskedForWords() {
+        func prompt(_ on: Bool) -> String {
+            Prompt.build(transcript: "t", noteOwner: "M", userSpeaker: "u", style: .factsFirst,
+                         meetingDate: Date(timeIntervalSince1970: 1_790_000_000), spokenDays: on)
+        }
+        XCTAssertTrue(prompt(true).contains(ActionItemsPrompt.spokenDeadlineRule))
+        XCTAssertFalse(prompt(false).contains(ActionItemsPrompt.spokenDeadlineRule))
     }
 
     func testRefinementsWriteTheDateFromTheMeetingsLanguage() {

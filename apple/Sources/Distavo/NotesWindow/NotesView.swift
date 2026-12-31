@@ -102,6 +102,9 @@ struct NotesView: View {
             SplitRecordingSheet(entry: entry, controller: controller, close: { splitting = nil })
         }
         .sheet(item: $renaming) { entry in renameSheet(entry) }
+        #if EDITION_APPSTORE
+        .modifier(RatingRequestModifier(controller: controller, model: model))
+        #endif
         #if UNLOCK_ENABLED
         .sheet(isPresented: Binding(get: { controller.showsUnlockSheet }, set: { controller.showsUnlockSheet = $0 })) {
             WaitingNotesSheet(controller: controller, unlock: controller.unlock)

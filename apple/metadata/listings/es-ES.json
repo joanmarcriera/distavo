@@ -1,0 +1,8 @@
+{
+  "name": "Distavo: notas de reunión",
+  "subtitle": "Reuniones transcritas en Mac",
+  "promotionalText": "Tus reuniones en español, catalán, gallego y euskera, transcritas en tu Mac. Un modelo local escribe la nota. Pago único, sin suscripción.",
+  "keywords": "transcripción,transcribir,acta,grabadora,resumen,catalán,gallego,euskera,audio,ollama,privado",
+  "description": "Notas de reunión en español, directamente en tu Mac.\n\nDistavo convierte una grabación en una nota ordenada: transcripción con cada interlocutor separado, resumen, decisiones, tareas y preguntas abiertas. Graba con un clic, o suelta un audio o un vídeo en una carpeta.\n\nESPAÑOL, CATALÁN, GALLEGO Y EUSKERA\nLos modelos del Barcelona Supercomputing Center transcriben en el Mac. Hace falta un Mac con 16 GB de memoria o más. El motor rápido, que también incluye el español, funciona con menos.\n\nMÁS IDIOMAS\n• Motor rápido: 25 idiomas europeos\n• Whisper para el resto\n• Paquetes opcionales: hebreo, tailandés, tamil, galés y noruego\n\nPRIVADO POR DISEÑO\n• La transcripción se hace en el Mac\n• Los resúmenes los escribe un modelo en Ollama, gratuito, en tu Mac o en tu red\n• Sin cuentas y sin telemetría\n\nRequiere macOS 14 o posterior y Apple Silicon. Pago único, sin suscripción. La interfaz de la app está en inglés.",
+  "marketingUrl": "https://distavo.com/es/"
+}

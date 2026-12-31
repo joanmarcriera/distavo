@@ -5,6 +5,7 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>
@@ -12,6 +13,7 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>
@@ -19,6 +21,15 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
     <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
+  </url>
+  <url>
+    <loc>https://distavo.com/de/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://distavo.com/"/>
+    <xhtml:link rel="alternate" hreflang="ca" href="https://distavo.com/ca/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://distavo.com/es/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://distavo.com/de/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://distavo.com/"/>
   </url>
   <url>

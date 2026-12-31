@@ -353,6 +353,7 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-        # 1.29.0 waits after approval: the app has to be free in every country before this version goes live
-        # (docs/unlock-design.md, "Release order"). Later releases can drop `--release MANUAL`.
-        run: python3 scripts/submit-appstore-review.py --until submit --release MANUAL
+        # 1.29.0 stops before the submission: the free-download store texts have to be sent first, because Apple
+        # copies the old ones. Manual release: the app has to be free in every country before this version goes
+        # live (docs/unlock-design.md, "Release order").
+        run: python3 scripts/submit-appstore-review.py --until attach --release MANUAL

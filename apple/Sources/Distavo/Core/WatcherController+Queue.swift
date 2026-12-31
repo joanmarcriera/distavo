@@ -27,6 +27,7 @@ struct QueueDiskSnapshot {
     var pending: [PendingFile]
     var failed: [(base: String, error: String)]
     var tooShort: [(base: String, reason: String)]
+    var held: [(base: String, reason: String)] = []
     var durations: [String: Double]
     var unreadable: [String] = []
 }
@@ -109,7 +110,7 @@ final class QueueModel: ObservableObject {
 
     func apply(_ snap: QueueDiskSnapshot, takenAt: Date) {
         mutate {
-            $0.sync(pending: snap.pending, failed: snap.failed, tooShort: snap.tooShort, takenAt: takenAt)
+            $0.sync(pending: snap.pending, failed: snap.failed, tooShort: snap.tooShort, held: snap.held, takenAt: takenAt)
             for (base, seconds) in snap.durations { $0.setDuration(base: base, seconds: seconds) }
         }
         unreadableDurations.formUnion(snap.unreadable)
@@ -180,13 +181,14 @@ extension WatcherController {
     func refreshQueue() async {
         let cfg = config
         let known = queueModel.knownDurationBases
+        let heldReason = noteHoldReason
         let takenAt = Date()
         let snapshot = await Task.detached(priority: .utility) { () -> QueueDiskSnapshot? in
             let recordings = Config.resolvePath(cfg.recordingsDir)
             guard let store = try? DistavoState.Store(
                 stateDir: Config.resolvePath(cfg.workDir).appendingPathComponent(".state"),
                 notesDir: Config.resolvePath(cfg.notesDir)) else { return nil }
-            let urls = DistavoState.iterPending(recordingsDir: recordings, state: store)
+            let urls = DistavoState.iterPending(recordingsDir: recordings, state: store, skippingHeld: heldReason != nil)
             var pending: [PendingFile] = []
             var durations: [String: Double] = [:]
             var unreadable: [String] = []
@@ -198,7 +200,9 @@ extension WatcherController {
                 }
             }
             return QueueDiskSnapshot(pending: pending, failed: store.failedBases(),
-                                     tooShort: store.tooShortBases(), durations: durations, unreadable: unreadable)
+                                     tooShort: store.tooShortBases(),
+                                     held: heldReason.map { why in store.heldBases().map { ($0, why) } } ?? [],
+                                     durations: durations, unreadable: unreadable)
         }.value
         guard let snapshot else { return }
         queueModel.apply(snapshot, takenAt: takenAt)
@@ -297,7 +301,7 @@ extension WatcherController {
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             queueModel.coordinator.discardRetry(url)   // a trashed file must never be handed to processOne
-            if let store = store() { store.clearFailed(base); store.clearTooShort(base); store.clearDeferred(base) }
+            if let store = store() { store.clearFailed(base); store.clearTooShort(base); store.clearDeferred(base); store.clearHeld(base) }
             queueModel.mutate { $0.remove(base: base) }
             log("Moved to the Bin from the queue: \(url.lastPathComponent)")
             refreshFailedRecordings()

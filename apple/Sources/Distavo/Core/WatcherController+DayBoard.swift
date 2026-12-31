@@ -112,6 +112,7 @@ extension WatcherController {
             case .converting, .transcribing, .summarising: add(item.base, .processing, reason: nil, duration: item.durationSeconds)
             case .tooShort: add(item.base, .keptWithoutNote, reason: "too short", duration: item.durationSeconds)
             case .failed: add(item.base, .keptWithoutNote, reason: "failed", duration: item.durationSeconds)
+            case .held: add(item.base, .keptWithoutNote, reason: "note waiting", duration: item.durationSeconds)
             case .done, .cancelled, .skipped: break
             }
         }

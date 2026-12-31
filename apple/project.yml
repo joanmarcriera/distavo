@@ -1,6 +1,10 @@
 # XcodeGen spec — generates Distavo.xcodeproj (committable, diff-able).
 # Regenerate after editing:  cd apple && xcodegen generate
 name: Distavo
+# The one-time unlock (docs/unlock-design.md): left out unless DISTAVO_UNLOCK=YES is set for `xcodegen generate`.
+include:
+  - path: project-unlock.yml
+    enable: ${DISTAVO_UNLOCK}
 options:
   bundleIdPrefix: uk.co.riera
   deploymentTarget:
@@ -23,8 +27,8 @@ configs:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.27.0"
-    CURRENT_PROJECT_VERSION: "31"
+    MARKETING_VERSION: "1.28.0"
+    CURRENT_PROJECT_VERSION: "32"
     # Left empty on purpose: CI (release*.yml) and scripts/build-and-notarize.sh
     # inject the real Team ID via `DEVELOPMENT_TEAM=<id>` on the xcodebuild line.
     DEVELOPMENT_TEAM: ""

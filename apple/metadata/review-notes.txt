@@ -17,3 +17,9 @@ On first use, the built-in transcription engine downloads a Core ML model from H
 This flow needs no account and involves no telemetry. The App Store build links no third-party binary framework for this feature — the models are downloaded, not bundled.
 
 On a review machine with less than 16 GB of memory, the two Catalan/Spanish models are hidden from the model picker by design (they are not offered, not merely disabled) since they do not run acceptably below that.
+
+1.28.0 — one-time unlock (in-app purchase uk.co.riera.distavo.unlock, submitted with this version):
+
+Where to find it: Settings -> General -> "Distavo unlock" shows the price, Unlock and Restore Purchases. Recording and transcription are free without limit, and the first 10 notes are free. After that a new recording is still transcribed and its transcript can be opened; its note is written once the purchase is made. The purchase can be made at any time, so you do not need to write 10 notes to test it.
+
+People who bought Distavo before it became a free download keep everything and never see a limit. In the sandbox every copy reports 1.0 as its original version, so the app cannot recognise earlier buyers there and treats you as a new customer.

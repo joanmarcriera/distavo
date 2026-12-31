@@ -230,6 +230,10 @@ final class AutomationAppDelegate: NSObject, NSApplicationDelegate {
                 // `dayboard`: the day board (needs `cockpit.day_board` on in the test home's config).
                 if wanted.contains("dayboard") { controller.showDayBoard() }
                 #endif
+                #if UNLOCK_ENABLED
+                // `unlock`: the sheet about waiting notes (docs/unlock-design.md).
+                if wanted.contains("unlock") { controller.showWaitingNotes() }
+                #endif
                 if wanted.contains("tour") { controller.showTour() }
                 if wanted.contains("whatsnew") { controller.showWhatsNew() }
                 // `setup`: the setup journey (docs/setup-journey.md); it saves into the test home's config only.

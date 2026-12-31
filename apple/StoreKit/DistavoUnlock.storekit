@@ -1,0 +1,24 @@
+{
+  "identifier" : "D15TAV01",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : false,
+      "internalID" : "6700000001",
+      "localizations" : [
+        {
+          "description" : "Write notes without a limit. One payment.",
+          "displayName" : "Distavo unlock",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "uk.co.riera.distavo.unlock",
+      "referenceName" : "Distavo unlock (local testing; the price is invented)",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : { "_locale" : "en_GB", "_storefront" : "GBR" },
+  "subscriptionGroups" : [],
+  "version" : { "major" : 4, "minor" : 0 }
+}

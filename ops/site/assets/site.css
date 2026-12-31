@@ -835,3 +835,11 @@ h1 {
     scroll-behavior: auto;
   }
 }
+
+.compare-table th,
+.compare-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}

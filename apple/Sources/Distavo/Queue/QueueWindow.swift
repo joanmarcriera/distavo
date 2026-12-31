@@ -86,7 +86,7 @@ struct QueueView: View {
             Text(OnDeviceNotesOffer.text).font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
-                Button("Not Now") { controller.declineOnDeviceNotes() }
+                Button("No Thanks") { controller.declineOnDeviceNotes() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

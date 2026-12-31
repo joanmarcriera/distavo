@@ -9,10 +9,11 @@ public enum OnDeviceNotesOffer {
     /// person took was given to the note owner.
     public static let text = "This Mac can write the notes itself with Apple Intelligence (preview). There is nothing to "
         + "install and nothing leaves the Mac. The notes are simpler than with Ollama, often in English whatever the "
-        + "meeting's language, so check who does what. You can change it later in Settings > Summaries."
+        + "meeting's language, so check who does what. From then on every note is written this way, "
+        + "until you choose Ollama again in Settings > Summaries."
 
     /// - `ready`: Apple's model can run on this Mac now.
-    /// - `declined`: the owner pressed "Not Now" before.
+    /// - `declined`: the owner pressed "No Thanks" before.
     public static func shows(config: Config, transcriptsWaiting: Int, ready: Bool, declined: Bool) -> Bool {
         guard transcriptsWaiting > 0, ready, !declined else { return false }
         return !(config.summarise.backend == "embedded" && config.summarise.embeddedEnabled)

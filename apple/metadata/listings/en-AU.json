@@ -1,0 +1,7 @@
+{
+  "name": "Distavo: Meeting Notes",
+  "subtitle": "No bot, no cloud, on your Mac",
+  "promotionalText": "Record a site meeting or a client call and get the decisions, tasks and dates as a note on your Mac. Nothing goes to a vendor's cloud. Pay once.",
+  "keywords": "minutes,transcription,voice,memo,dictation,interview,offline,ai,local,audio,text,speech,secretary",
+  "description": "The meeting ends. A few minutes later there is a note: what was decided, who does what, and what is still open.\n\nDistavo records from the menu bar, or takes any audio or video file you drop into a folder, such as a recording from your phone after a site visit. It works with any meeting app, because it records your Mac's sound and your microphone. No bot joins the call. Ask everyone before you record.\n\nPRIVATE BY DESIGN\n• Transcription runs on your Mac\n• The note is written by a model in Ollama, which is free, on your Mac or on your own network\n• No account, no telemetry, no bot in the call\n\nWHAT YOU GET\n• A transcript with the speakers separated\n• Decisions, tasks and open questions, with the words they came from\n• A plain Markdown file in the folder you choose\n\nLANGUAGES\n• Fast engine for 25 European languages, including English, French, German, Dutch and Italian\n• Whisper for the others\n• Choose the note's language: the meeting's own, or another one\n\nRequires macOS 14 or later and Apple Silicon. The recorder needs macOS 14.4 or later. One purchase, no subscription."
+}

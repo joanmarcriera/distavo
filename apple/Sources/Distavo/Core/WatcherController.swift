@@ -111,7 +111,7 @@ final class WatcherController: ObservableObject {
     @Published var dayBoardAvailable = false
     #endif
     #if UNLOCK_ENABLED
-    /// The one-time unlock (WatcherController+Unlock.swift, docs/unlock-design.md); App Store prototype, not compiled by default.
+    /// The one-time unlock (WatcherController+Unlock.swift, docs/unlock-design.md); App Store edition only.
     let unlock = WatcherController.makeUnlockCenter()
     /// Recordings whose note is waiting for the unlock, read from their markers.
     @Published var notesWaiting: [String] = []
@@ -641,7 +641,7 @@ final class WatcherController: ObservableObject {
     /// Helpers for WatcherController+Queue (it cannot write the private(set) state).
     func setStatus(_ text: String) { status = text }
 
-    /// Why new notes have to wait right now; always nil unless the unlock prototype is compiled in.
+    /// Why new notes have to wait right now; always nil unless the unlock is compiled in.
     var noteHoldReason: String? {
         #if UNLOCK_ENABLED
         return unlockHoldReason

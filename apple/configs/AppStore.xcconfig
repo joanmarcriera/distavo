@@ -8,7 +8,7 @@ PRODUCT_BUNDLE_IDENTIFIER = uk.co.riera.distavo
 CODE_SIGN_ENTITLEMENTS = Distavo-AppStore.entitlements
 ENABLE_HARDENED_RUNTIME = YES
 // Absolute — must not inherit Direct's EDITION_DIRECT / DONATE_ENABLED.
-// DISTAVO_UNLOCK_FLAG is empty in every configuration: the "free with a one-time unlock" prototype
+// DISTAVO_UNLOCK_FLAG is empty in every configuration: the one-time unlock
 // (docs/unlock-design.md) is NOT compiled in. To try it: DISTAVO_UNLOCK=YES xcodegen generate (project-unlock.yml).
 // Only this file reads it, so the Direct and Setapp editions cannot be built with it.
 DISTAVO_UNLOCK_FLAG =

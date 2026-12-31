@@ -213,7 +213,8 @@ public final class ScriptedPurchaseStore: PurchaseStore {
         while hangs, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
         return evidenceNow
     }
-    public func price() async -> String? { "£0.00 (test)" }
+    /// `DISTAVO_TEST_PRICE` stands in for the store's price in a screenshot.
+    public func price() async -> String? { ProcessInfo.processInfo.environment["DISTAVO_TEST_PRICE"] ?? "£0.00 (test)" }
     public func purchase() async throws -> PurchaseOutcome {
         if let failure { throw failure }
         if outcome == .completed, listsPurchases { evidenceNow.purchase = .owned }

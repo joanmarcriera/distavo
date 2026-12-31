@@ -4,7 +4,7 @@ import DistavoUnlock
 import Foundation
 
 // The one-time unlock, controller side (docs/unlock-design.md): the pipeline's gate, the notes that are waiting, and the
-// windows that explain them. App Store prototype; not compiled by default.
+// windows that explain them. App Store edition only.
 extension WatcherController {
 
     static func makeUnlockCenter() -> UnlockCenter {

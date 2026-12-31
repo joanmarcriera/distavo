@@ -97,8 +97,11 @@ check "AppStore xcconfig does not define EDITION_DIRECT or DONATE_ENABLED" \
   bash -c '! grep -E "EDITION_DIRECT|DONATE_ENABLED" apple/configs/AppStore.xcconfig | grep -v "^ *//" | grep -q .'
 check "Setapp xcconfig does not define EDITION_DIRECT" \
   bash -c '! grep -E "EDITION_DIRECT" apple/configs/Setapp.xcconfig | grep -v "^ *//" | grep -q .'
-# The one-time unlock is a prototype (docs/unlock-design.md): off everywhere, and in the App Store target only.
-check "the unlock prototype is off by default" grep -Eq '^DISTAVO_UNLOCK_FLAG =[[:space:]]*$' apple/configs/AppStore.xcconfig
+# The one-time unlock (docs/unlock-design.md): in the App Store edition only, switched on by its release workflow.
+check "the App Store release switches the unlock on" grep -q "DISTAVO_UNLOCK=YES xcodegen generate" .github/workflows/release-appstore.yml
+check "no other release workflow switches the unlock on" \
+  bash -c '! grep -l "DISTAVO_UNLOCK" .github/workflows/*.yml | grep -v release-appstore.yml | grep -q .'
+check "the unlock is off in a plain xcodegen generate" grep -Eq '^DISTAVO_UNLOCK_FLAG =[[:space:]]*$' apple/configs/AppStore.xcconfig
 check "Direct and Setapp xcconfigs do not mention the unlock" \
   bash -c '! grep -qE "UNLOCK" apple/configs/Direct.xcconfig apple/configs/Setapp.xcconfig'
 check "AppStore entitlements are sandboxed" grep -A1 "com.apple.security.app-sandbox" apple/Distavo-AppStore.entitlements
@@ -122,7 +125,7 @@ if [[ -n "${BUILD_LOCK:-}" ]]; then
 fi
 command -v xcodegen >/dev/null || { fail "xcodegen not installed (brew install xcodegen)"; exit 1; }
 OUT="$(mktemp -d)"; trap 'restore_resolved; rm -rf -- "$OUT"; [[ -n "${BUILD_LOCK:-}" ]] && rmdir "$BUILD_LOCK" 2>/dev/null || true' EXIT
-(cd apple && xcodegen generate >/dev/null) && ok "xcodegen generate" || { fail "xcodegen generate"; exit 1; }
+(cd apple && DISTAVO_UNLOCK=YES xcodegen generate >/dev/null) && ok "xcodegen generate, with the App Store unlock" || { fail "xcodegen generate"; exit 1; }
 
 for edition in Direct Setapp AppStore; do
   case "$edition" in Direct) scheme=Distavo ;; Setapp) scheme=Distavo-Setapp ;; AppStore) scheme=Distavo-AppStore ;; esac
@@ -160,9 +163,13 @@ for edition in Direct Setapp AppStore; do
     grep -q -e "Record the Day" -e "Allow on This Mac" -e "IOPlatformExpertDevice" "$DAY" \
       && fail "$edition contains day-mode UI" || ok "$edition: no day-mode UI"
   fi
-  # The one-time unlock prototype (docs/unlock-design.md): no edition ships its purchase screens.
-  grep -q -e "Restore Purchases" -e "free notes left" "$DAY" \
-    && fail "$edition contains the unlock UI" || ok "$edition: no unlock UI"
+  # The one-time unlock (docs/unlock-design.md): the App Store edition has it, the others never do.
+  if [[ "$edition" == AppStore ]]; then
+    grep -q "uk.co.riera.distavo.unlock" "$DAY" && ok "AppStore has the unlock" || fail "AppStore lost the unlock"
+  else
+    grep -q -e "uk.co.riera.distavo.unlock" -e "Restore Purchases" "$DAY" \
+      && fail "$edition contains the unlock" || ok "$edition: no unlock"
+  fi
 done
 
 echo "== $FAILS failure(s)"

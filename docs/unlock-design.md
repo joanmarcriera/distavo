@@ -1,7 +1,7 @@
-# Free to download, one-time unlock (prototype)
+# Free to download, one-time unlock
 
-Status: **prototype, not approved, not compiled into any edition.** App Store edition only. Nothing changes for anybody
-until the owner approves it and a build is made with the flag on.
+Status: **approved by the owner on 31 December 2026, not released yet.** App Store edition only. `release-appstore.yml` switches it on;
+a plain `xcodegen generate`, the Direct edition and the Setapp edition stay without it.
 
 Switch it on: `cd apple && DISTAVO_UNLOCK=YES xcodegen generate`, then build the scheme Distavo-AppStore as usual. That
 includes `project-unlock.yml`, which links the `DistavoUnlock` library and sets `DISTAVO_UNLOCK_FLAG=UNLOCK_ENABLED` for the
@@ -71,27 +71,27 @@ everybody who downloads the old version gets everything for ever.
 **The order that harms no buyer** uses two versions, V then W, with V < W (for example 1.28.0 and 1.29.0; both to be
 confirmed, the constant now says 1.29.0):
 
-1. In App Store Connect: sign the Paid Apps agreement if it is not active, create the non-consumable
-   `uk.co.riera.distavo.unlock` with price, name, description and review screenshot.
-2. Submit **V**, flag on, constant = W, **still paid**, with the purchase attached to that version (a first in-app purchase
-   must be submitted with a version). In production everybody on V has an original version below W and is unlocked, so
-   buyers of V see no limit. In review the sandbox shows the limit and the purchase; say so in the review notes.
-3. When V is live and the purchase is approved, change the price to free. Wait until the store shows it as free in every
-   country, at least 24 hours. Schedule no price increase.
-4. Only then release **W**. From here on new downloads start on the 10 free notes.
+V is **1.28.0** and W is **1.29.0**. Steps marked (owner) are clicks in App Store Connect.
 
-Cost: whoever downloads V for free between steps 3 and 4 keeps everything. That is lost revenue for a few days, and no buyer
-is harmed. Keep the gap short by having W ready.
+1. When 1.27.0 has left review: `scripts/setup-unlock-purchase.py --go` creates the purchase from `apple/metadata/unlock.json`.
+2. Tag **V**, flag on, constant = W, **still paid**. The workflow uploads it and stops after attaching the build. (owner) On the
+   page of version 1.28.0, under In-App Purchases and Subscriptions, add "Distavo Unlock", then Add for Review and Submit. Apple
+   takes a first purchase only this way; its API does not. In production everybody on V has an original version below W and is
+   unlocked, so buyers of V see no limit. In review the sandbox shows the limit and the purchase (`review-notes.txt`).
+3. When V is live and the purchase is approved: tag **W**. It is submitted with `--release MANUAL`, so once approved it waits.
+4. When W is approved and waiting: (owner) change the price of the app to free. Wait until the store shows it as free in every
+   country, at least 24 hours. Schedule no price increase.
+5. (owner) Release **W**. From here on new downloads start on the 10 free notes. Publish the website texts the same day.
+
+Cost: whoever downloads V for free between steps 4 and 5 keeps everything. That is lost revenue for a few days, and no buyer
+is harmed. Having W approved first keeps the gap to about a day.
 
 Conditions:
 
-- **V and W must be built with the unlock on.** `.github/workflows/release-appstore.yml` runs a plain `xcodegen generate`,
-  which leaves it out. On approval that step needs `DISTAVO_UNLOCK=YES` (the App Store workflow only). Otherwise V ships without the
-  purchase code and the purchase cannot be reviewed. Check the archive for the product id before submitting.
-- `ops/pre-tag-check.sh` builds without the switch, so it keeps checking the default. It does not test the build that would
-  ship: on approval, make it build the App Store edition with the switch and expect the unlock there.
+- V and W are built with the unlock on: `release-appstore.yml` sets `DISTAVO_UNLOCK=YES` and stops when the archive has no product id.
+  `ops/pre-tag-check.sh --full` builds the same way and checks that the other editions stay without it.
 - The release pipeline publishes automatically on approval. **W must be set to manual release**, or not submitted before
-  step 3 is finished.
+  step 4 is finished.
 - No version equal to or above W may ever be sold at a price. If another release has to go out while the app is still
   paid, raise the constant first. A build already live cannot be corrected, only replaced by an update.
 - The app was free from launch until 6 September 2026. Those people are below W too and keep everything. This is intended:
@@ -103,8 +103,7 @@ Conditions:
 
 ## What the owner does
 
-Decide: go or not, the price, the numbers V and W. Then steps 1 to 4 above. Also before submitting: change the store
-description (free, 10 notes, one-time unlock), the website and the price statements in `docs/`, and test a purchase, a
+The three (owner) steps above. Before submitting V, test a purchase, a
 refund, Ask to Buy and Restore with a sandbox account.
 
 ## Testing

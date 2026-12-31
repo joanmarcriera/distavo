@@ -32,6 +32,8 @@ public final class UnlockCenter: ObservableObject {
     @Published public private(set) var notice: String?
     @Published private var saved: Saved
 
+    /// Called whenever the entitlement changes, the first answer after launch included.
+    public var onChange: (() -> Void)?
     /// Called when the limit goes away (bought, restored, approved): notes that were waiting may be written.
     public var onUnlocked: (() -> Void)?
     public var log: (String) -> Void = { _ in }
@@ -50,6 +52,8 @@ public final class UnlockCenter: ObservableObject {
     private let fileURL: URL
     private var answered = false
     private var lastAsked: Date?
+    /// The end of the one wait for the store's first answer.
+    private var patienceEnds: Date?
     private var updates: Task<Void, Never>?
 
     public init(store: PurchaseStore, fileURL: URL) {
@@ -83,9 +87,11 @@ public final class UnlockCenter: ObservableObject {
         return isHolding && !saved.counted.contains(base) ? UnlockText.hold : nil
     }
 
+    /// One wait in all, however many callers: with a store that never answers, later calls return at once.
     public func waitForFirstAnswer(patience: TimeInterval = 15) async {
-        let deadline = Date().addingTimeInterval(patience)
-        while !answered, Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        let deadline = patienceEnds ?? Date().addingTimeInterval(patience)
+        patienceEnds = deadline
+        while !answered, Date() < deadline, !Task.isCancelled { try? await Task.sleep(nanoseconds: 20_000_000) }
     }
 
     /// A first note was written for this recording. Notes written while unlocked are not counted.
@@ -104,18 +110,23 @@ public final class UnlockCenter: ObservableObject {
 
     // MARK: The store
 
-    public func refresh() async {
+    /// `justBought`: the store has just confirmed a purchase made here. That counts, even if its list is behind.
+    public func refresh(justBought: Bool = false) async {
         lastAsked = Date()
-        let evidence = await store.evidence()
+        var evidence = await store.evidence()
+        if justBought { evidence.purchase = .owned }
         let memory = saved.memory.updated(with: evidence)
         if memory != saved.memory { saved.memory = memory; save() }
         let before = entitlement
         entitlement = UnlockRules.entitlement(evidence, memory: memory)
         answered = true
-        if entitlement != before { log("Unlock: \(UnlockText.status(entitlement))") }
+        if entitlement != before {
+            log("Unlock: \(UnlockText.status(entitlement))")
+            onChange?()
+        }
         if entitlement.isUnlocked, notice != nil { notice = nil }
-        if !entitlement.isUnlocked, price == nil { price = await store.price() }
         if before == .notUnlocked, entitlement != before { onUnlocked?() }
+        if !entitlement.isUnlocked, price == nil { price = await store.price() }
     }
 
     /// Called at every scan; asks the store only while an answer (or the price) is missing.
@@ -125,8 +136,13 @@ public final class UnlockCenter: ObservableObject {
         await refresh()
     }
 
-    func storeChanged() async {
-        await refresh()
+    /// The same without waiting: a scan holds the processing lock, and an App Store call can hang.
+    public func refreshInBackgroundIfNeeded(now: Date = Date()) {
+        Task { await refreshIfNeeded(now: now) }
+    }
+
+    func storeChanged(justBought: Bool = false) async {
+        await refresh(justBought: justBought)
         await store.finishTransactions()
     }
 
@@ -137,7 +153,7 @@ public final class UnlockCenter: ObservableObject {
         notice = nil
         do {
             switch try await store.purchase() {
-            case .completed: await storeChanged()
+            case .completed: await storeChanged(justBought: true)
             case .pending: notice = UnlockText.pending
             case .cancelled: break
             case .unverified: notice = UnlockText.unverified
@@ -181,6 +197,10 @@ public final class ScriptedPurchaseStore: PurchaseStore {
     public var evidenceNow: StoreEvidence
     public var outcome: PurchaseOutcome
     public var failure: Error?
+    /// false = a completed purchase is confirmed but not listed.
+    public var listsPurchases = true
+    /// `evidence()` never returns.
+    public var hangs = false
     public var finished: () -> Void = {}
     public private(set) var evidenceCalls = 0, restoreCalls = 0, finishCalls = 0
 
@@ -188,11 +208,15 @@ public final class ScriptedPurchaseStore: PurchaseStore {
         evidenceNow = evidence; self.outcome = outcome
     }
 
-    public func evidence() async -> StoreEvidence { evidenceCalls += 1; return evidenceNow }
+    public func evidence() async -> StoreEvidence {
+        evidenceCalls += 1
+        while hangs, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+        return evidenceNow
+    }
     public func price() async -> String? { "£0.00 (test)" }
     public func purchase() async throws -> PurchaseOutcome {
         if let failure { throw failure }
-        if outcome == .completed { evidenceNow.purchase = .owned }
+        if outcome == .completed, listsPurchases { evidenceNow.purchase = .owned }
         return outcome
     }
     public func restore() async throws { restoreCalls += 1; if let failure { throw failure } }

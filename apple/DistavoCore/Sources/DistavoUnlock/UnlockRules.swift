@@ -134,7 +134,7 @@ public enum UnlockText {
     public static func status(_ entitlement: Entitlement) -> String {
         switch entitlement {
         case .unlocked(.purchased): return "Unlocked. Thank you for buying Distavo."
-        case .unlocked(.paidUpFront): return "Unlocked. You had Distavo before it became free to download, so everything is included."
+        case .unlocked(.paidUpFront): return "Unlocked. Everything is included with your copy of Distavo."
         case .notUnlocked: return "Not unlocked"
         case .unknown: return "Distavo could not check with the App Store yet. Your notes are written as usual, and it will check again later."
         }

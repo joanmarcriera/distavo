@@ -21,6 +21,11 @@ extension WatcherController {
 
     func wireUnlock() {
         unlock.log = { [weak self] in self?.log($0) }
+        // The first answer comes after the launch has read the markers; a refund can come at any time.
+        unlock.onChange = { [weak self] in
+            self?.refreshFailedRecordings()
+            Task { await self?.refreshQueue() }
+        }
         unlock.onUnlocked = { [weak self] in
             guard let self else { return }
             self.showsUnlockSheet = false

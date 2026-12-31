@@ -46,6 +46,8 @@ only the neutral gate.
 | Offline after buying | Stays unlocked: the verified purchase is remembered |
 | Offline, never verified | Unknown: notes are written |
 | Ask to Buy | "Waiting for approval"; the approval arrives through `Transaction.updates` and the notes are written |
+| Purchase confirmed, but not yet in the store's list | Unlocked at once and remembered |
+| App Store call never returns | One wait of 15 seconds after launch, then notes are written; scans never wait for it |
 | Cancelled | Nothing is said |
 | Refunded | The unlock ends, existing notes stay, the count is where it was. Earlier paid buyers stay unlocked |
 | Store verified but lists no purchase | A remembered purchase stays: only a revoked transaction ends it |
@@ -83,6 +85,11 @@ is harmed. Keep the gap short by having W ready.
 
 Conditions:
 
+- **V and W must be built with the unlock on.** `.github/workflows/release-appstore.yml` runs a plain `xcodegen generate`,
+  which leaves it out. On approval that step needs `DISTAVO_UNLOCK=YES` (the App Store workflow only). Otherwise V ships without the
+  purchase code and the purchase cannot be reviewed. Check the archive for the product id before submitting.
+- `ops/pre-tag-check.sh` builds without the switch, so it keeps checking the default. It does not test the build that would
+  ship: on approval, make it build the App Store edition with the switch and expect the unlock there.
 - The release pipeline publishes automatically on approval. **W must be set to manual release**, or not submitted before
   step 3 is finished.
 - No version equal to or above W may ever be sold at a price. If another release has to go out while the app is still

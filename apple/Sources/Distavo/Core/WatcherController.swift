@@ -615,8 +615,8 @@ final class WatcherController: ObservableObject {
         let cfg = config
         guard let store = store() else { return }
         #if UNLOCK_ENABLED
-        await unlock.waitForFirstAnswer()   // only right after launch
-        await unlock.refreshIfNeeded()
+        await unlock.waitForFirstAnswer()   // one short wait after launch, never again
+        unlock.refreshInBackgroundIfNeeded()   // not awaited: the scan lock is held and an App Store call can hang
         await writeWaitingNotesWithoutRecording(config: cfg, store: store)
         #endif
         let pending = DistavoState.iterPending(
@@ -734,6 +734,7 @@ final class WatcherController: ObservableObject {
             status = "Transcribed: \(result.base)"
             log("Transcribed, no note yet — \(result.message): \(result.base)")
             #if UNLOCK_ENABLED
+            refreshFailedRecordings()
             announceWaitingNote()
             #endif
 

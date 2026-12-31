@@ -76,6 +76,56 @@ final class UnlockCenterTests: XCTestCase {
         XCTAssertFalse(c.busy)
     }
 
+    /// The store confirmed the purchase but does not list it yet: the customer has paid and is unlocked, for good.
+    func testAConfirmedPurchaseCountsEvenIfTheStoreDoesNotListItYet() async {
+        for lagging in [UnlockPurchaseEvidence.none, .unverified, .revoked] {
+            try? FileManager.default.removeItem(at: file)
+            let store = ScriptedPurchaseStore(newCustomer)
+            store.listsPurchases = false
+            store.evidenceNow.purchase = lagging
+            let c = center(store)
+            await c.refresh()
+            XCTAssertEqual(c.entitlement, .notUnlocked)
+            await c.buy()
+            XCTAssertEqual(c.entitlement, .unlocked(.purchased))
+            store.evidenceNow.purchase = .none
+            let relaunched = center(store)
+            await relaunched.refresh()
+            XCTAssertEqual(relaunched.entitlement, .unlocked(.purchased))
+        }
+    }
+
+    /// An App Store call that never returns must not cost more than one short wait after launch.
+    func testAStoreThatNeverAnswersCostsOneWaitOnly() async {
+        let store = ScriptedPurchaseStore(newCustomer)
+        store.hangs = true
+        let c = center(store)
+        c.start()
+        let t = Date()
+        await c.waitForFirstAnswer(patience: 0.2)
+        for i in 0..<5 {
+            let hold = await c.holdReason(for: "r\(i)", patience: 0.2)
+            XCTAssertNil(hold)
+        }
+        c.refreshInBackgroundIfNeeded(now: Date().addingTimeInterval(UnlockCenter.retryInterval + 1))
+        XCTAssertLessThan(Date().timeIntervalSince(t), 0.5)
+    }
+
+    func testEveryChangeOfTheEntitlementIsReported() async {
+        let store = ScriptedPurchaseStore(newCustomer)
+        let c = center(store)
+        var changes = 0
+        c.onChange = { changes += 1 }
+        await c.refresh()
+        await c.refresh()
+        XCTAssertEqual(changes, 1)
+        store.evidenceNow.purchase = .owned
+        await c.storeChanged()
+        store.evidenceNow.purchase = .revoked
+        await c.storeChanged()
+        XCTAssertEqual(changes, 3)
+    }
+
     /// Ask to Buy approved, a purchase on another Mac, a refund: they all arrive as an update.
     func testAnUpdateFromTheStoreIsActedOn() async {
         let store = ScriptedPurchaseStore(newCustomer, outcome: .pending)

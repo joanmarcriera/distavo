@@ -35,7 +35,7 @@ You need **at least 1 screenshot** uploaded; **3–5 is recommended**.
 ### Current screenshot status
 
 Source of truth for both stores: `apple/metadata/screenshots/` (App Store — uploaded by
-`scripts/setup-appstore-listing.py`) and `apple/metadata/screenshots/setapp/` (Setapp, 4 shots,
+`scripts/setup-appstore-listing.py`) and `apple/metadata/screenshots/setapp/` (Setapp, 5 shots,
 all 2560×1600).
 
 | Screenshot | File | Size | Status |

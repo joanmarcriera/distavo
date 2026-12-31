@@ -43,9 +43,10 @@ declined by MacPaw on 2026-09-07. KYC submitted 2026-09-17; vendor dashboard not
 | # | File | Size |
 |---|---|---|
 | 1 | `apple/metadata/screenshots/setapp/01-menu.png` | 2560×1600 |
-| 2 | `apple/metadata/screenshots/setapp/02-watch.png` | 2560×1600 |
-| 3 | `apple/metadata/screenshots/setapp/03-engines.png` | 2560×1600 |
-| 4 | `apple/metadata/screenshots/setapp/04-note.png` | 2560×1600 |
+| 2 | `apple/metadata/screenshots/setapp/02-note.png` | 2560×1600 |
+| 3 | `apple/metadata/screenshots/setapp/03-languages.png` | 2560×1600 |
+| 4 | `apple/metadata/screenshots/setapp/04-recorder.png` | 2560×1600 |
+| 5 | `apple/metadata/screenshots/setapp/05-queue.png` | 2560×1600 |
 
 Optional 5th: a Notes window shot (`docs/screenshots/1.18-notes-window/01-notes-window.jpg` is
 1400×1050, 4:3, so it does not meet 16:10; re-capture before use, synthetic content only, see

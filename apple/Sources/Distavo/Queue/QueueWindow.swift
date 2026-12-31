@@ -53,6 +53,7 @@ struct QueueView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
+            if controller.offersOnDeviceNotes { onDeviceNotesOffer }
             if items.isEmpty {
                 emptyState
             } else {
@@ -76,6 +77,21 @@ struct QueueView: View {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
+    }
+
+    /// A transcript waits, Ollama cannot be reached, and this Mac could write the note itself.
+    private var onDeviceNotesOffer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Write the notes on this Mac?").font(.headline)
+            Text(OnDeviceNotesOffer.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
+                Button("Not Now") { controller.declineOnDeviceNotes() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
     }
 
     private var toolbar: some View {

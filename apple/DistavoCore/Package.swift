@@ -10,13 +10,18 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "DistavoCore", targets: ["DistavoCore"]),
+        // The one-time unlock (docs/unlock-design.md). Its own product so that only the App Store target links it:
+        // the Direct and Setapp editions never contain it.
+        .library(name: "DistavoUnlock", targets: ["DistavoUnlock"]),
     ],
     targets: [
         .target(name: "DistavoCore"),
+        .target(name: "DistavoUnlock", dependencies: ["DistavoCore"]),
         .testTarget(
             name: "DistavoCoreTests",
             dependencies: ["DistavoCore"],
             resources: [.process("Fixtures")]
         ),
+        .testTarget(name: "DistavoUnlockTests", dependencies: ["DistavoUnlock"]),
     ]
 )

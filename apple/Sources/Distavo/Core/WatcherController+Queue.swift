@@ -167,6 +167,17 @@ extension WatcherController {
             finished: { url, result in self.handle(result, sourcePath: url) })
     }
 
+    /// Waiting notes whose recording was deleted meanwhile: no scan lists them, and the transcript is enough. Called
+    /// with the scan lock held.
+    func writeWaitingNotesWithoutRecording(config cfg: Config, store: DistavoState.Store) async {
+        guard noteHoldReason == nil else { return }
+        let recordings = Config.resolvePath(cfg.recordingsDir)
+        for base in store.heldBases() where (store.deferredUntil(base) ?? .distantPast) <= Date() {
+            guard Self.recordingURL(forBase: base, in: recordings) == nil else { continue }
+            handle(await Pipeline.writeHeldNote(base: base, sourcePath: nil, config: cfg, deps: deps))
+        }
+    }
+
     /// Show a variant run (Reprocess…, "Process a recording with…") as a row.
     func queueBeginVariant(_ variant: ProcessVariant, on url: URL) {
         let recordingsDir = Config.resolvePath(config.recordingsDir)

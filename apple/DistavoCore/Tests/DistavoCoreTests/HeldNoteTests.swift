@@ -135,6 +135,74 @@ final class HeldNoteTests: XCTestCase {
         XCTAssertEqual(box.written, [])
     }
 
+    // MARK: The summariser is away (nothing is held back)
+
+    /// A new user without Ollama: the transcript is there at once, the note follows from it.
+    func testWithNoSummariserTheRecordingIsTranscribedAndTheNoteFollows() async throws {
+        let box = Box()
+        let r = await run(deps(box, reachable: false))
+        XCTAssertEqual(r.status, .deferredNeedLocal, "not .held: that one speaks of the free notes")
+        XCTAssertNotNil(r.transcriptPath)
+        XCTAssertEqual(box.transcribes, 1)
+        XCTAssertEqual(box.summarises, 0)
+        XCTAssertEqual(box.written, [], "no free note is used")
+        XCTAssertEqual(state.heldBases(), ["demo"])
+        XCTAssertFalse(state.isFailed("demo"))
+        XCTAssertFalse(state.isProcessing("demo"))
+        let until = try XCTUnwrap(state.deferredUntil("demo"))
+        XCTAssertLessThanOrEqual(until.timeIntervalSinceNow, 60)
+
+        for _ in 0..<4 {
+            let again = await run(deps(box, reachable: false))
+            XCTAssertEqual(again.status, .deferredNeedLocal)
+            XCTAssertNotNil(again.transcriptPath)
+        }
+        XCTAssertEqual(box.transcribes, 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(state.deferredUntil("demo")).timeIntervalSinceNow, 60, "the wait does not grow")
+
+        let done = await run(deps(box))
+        XCTAssertEqual(done.status, .done, done.message)
+        XCTAssertEqual(box.transcribes, 1)
+        XCTAssertEqual(box.written, ["demo"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertEqual(state.heldBases(), [])
+    }
+
+    func testWithNoSummariserAndNoGateTheTranscriptIsSavedToo() async {
+        let box = Box()
+        let r = await run(deps(box, gate: false, reachable: false))
+        XCTAssertEqual(r.status, .deferredNeedLocal)
+        XCTAssertEqual(state.heldBases(), ["demo"])
+    }
+
+    func testAVariantStillWaitsUntranscribedForTheSummariser() async {
+        let box = Box()
+        let r = await run(deps(box, reachable: false), variant: ProcessVariant(suffix: "other", transcribe: cfg.transcribe))
+        XCTAssertEqual(r.status, .deferredNeedLocal)
+        XCTAssertEqual(box.transcribes, 0)
+        XCTAssertEqual(state.heldBases(), [])
+    }
+
+    /// "Automatic" note language: the language heard at the first run is still known when the note is written later.
+    func testTheNoteWrittenLaterKeepsTheMeetingsLanguage() async {
+        cfg.summarise.noteLanguage = "auto"
+        let box = Box(), languages = Box()
+        func catalan(_ reachable: Bool) -> PipelineDeps {
+            var d = deps(box, reachable: reachable)
+            d.transcribe = { _, _ in
+                box.transcribed()
+                return ["segments": [["start": 0.0, "end": 4.0, "text": "bon dia a tothom", "speaker": "SPEAKER_00"]],
+                        "detections": [["code": "ca", "probability": 0.97]]]
+            }
+            d.summarise = { _, _, _, context in languages.wrote(context.noteLanguage ?? "none"); return PipelineTests.validNote }
+            return d
+        }
+        _ = await run(catalan(false))
+        _ = await run(catalan(true))
+        XCTAssertEqual(languages.written.first, "ca")
+        XCTAssertEqual(box.transcribes, 1)
+    }
+
     func testAFailedReleaseIsAnOrdinaryFailureThatRetryRunsFromTheTranscript() async {
         let box = Box(); box.hold = "later"
         _ = await run(deps(box))

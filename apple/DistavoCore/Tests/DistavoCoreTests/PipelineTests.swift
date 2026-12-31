@@ -923,7 +923,7 @@ final class PipelineTests: XCTestCase {
     func testChooseSummariserDefersWhenServerOfflineAndNoFallback() async {
         let cfg = Config()
         let choice = await Pipeline.chooseSummariser(cfg, reachable: { _ in false })
-        XCTAssertEqual(choice, .deferred("Server Ollama offline; local fallback not allowed yet"))
+        XCTAssertEqual(choice, .deferred("Ollama cannot be reached (Settings > Summaries)"))
     }
 
     func testChooseSummariserFallsBackToLocalWhenAllowed() async {
@@ -961,7 +961,7 @@ final class PipelineTests: XCTestCase {
         cfg.summarise.backend = "embedded"
         cfg.summarise.embeddedEnabled = false
         let choice = await Pipeline.chooseSummariser(cfg, reachable: { _ in false })
-        XCTAssertEqual(choice, .deferred("Server Ollama offline; local fallback not allowed yet"))
+        XCTAssertEqual(choice, .deferred("Ollama cannot be reached (Settings > Summaries)"))
     }
 
     // MARK: Embedded readiness (transient vs permanent)
@@ -1035,7 +1035,8 @@ final class PipelineTests: XCTestCase {
             notesDir: Config.resolvePath(cfg.notesDir))
         XCTAssertFalse(store.isFailed("demo"), "a deferral must not write a failed marker")
         // Compare by name: the directory enumerator resolves /var -> /private/var.
-        let pending = DistavoState.iterPending(recordingsDir: recordingsDir, state: store)
+        // It is asked about again a minute later, not at every scan.
+        let pending = DistavoState.iterPending(recordingsDir: recordingsDir, state: store, now: { Date().addingTimeInterval(61) })
             .map(\.lastPathComponent)
         XCTAssertTrue(pending.contains("demo.opus"), "deferred recording must remain pending")
     }
@@ -1148,7 +1149,7 @@ final class PipelineTests: XCTestCase {
         let first = await Pipeline.processOne(path: input, config: cfg, deps: d,
                                               stableChecks: 1, stableDelay: 0)
         XCTAssertEqual(first.status, .deferredNeedLocal)
-        XCTAssertEqual(transcribeCalls.count, 0, "readiness must be decided before transcription")
+        XCTAssertEqual(transcribeCalls.count, 1, "the transcript does not wait for the model")
         let store = try DistavoState.Store(
             stateDir: Config.resolvePath(cfg.workDir).appendingPathComponent(".state"),
             notesDir: Config.resolvePath(cfg.notesDir))
@@ -1158,6 +1159,7 @@ final class PipelineTests: XCTestCase {
         let second = await Pipeline.processOne(path: input, config: cfg, deps: d,
                                                stableChecks: 1, stableDelay: 0)
         XCTAssertEqual(second.status, .done)
+        XCTAssertEqual(transcribeCalls.count, 1, "and is not made twice")
         XCTAssertEqual(seen.value, .embedded(model: "gemma-4-e4b"))
     }
 

@@ -192,7 +192,15 @@ private struct QueueRow: View {
         }
     }
 
+    /// Transcribed, and the note is not written yet: the transcript can be read meanwhile.
+    private var hasWaitingTranscript: Bool {
+        controller.transcriptsWaiting.contains(item.base) && (item.state == .deferred || item.state == .waiting || item.state == .held)
+    }
+
     @ViewBuilder private var inlineAction: some View {
+        if hasWaitingTranscript {
+            Button("Open Transcript") { controller.showTranscriptViewer(base: item.base) }.controlSize(.small)
+        }
         if canRetry {
             Button("Retry") { controller.retryQueueItem(item.base) }.controlSize(.small)
         } else if item.state == .waiting, let note = regenerateTarget {
@@ -249,7 +257,7 @@ private struct QueueRow: View {
         case .transcribing: return "Transcribing"
         case .summarising: return "Summarising"
         case .done: return "Done"
-        case .deferred: return "Waiting to retry"
+        case .deferred: return hasWaitingTranscript ? "Transcribed, note waiting" : "Waiting to retry"
         case .failed: return "Failed"
         case .tooShort: return "Too short"
         case .held: return "Transcribed, note waiting"

@@ -76,6 +76,14 @@ struct StatusMenu: View {
         }
         #endif
 
+        // Transcribed while no summary model could be reached: the queue opens the transcripts.
+        if !controller.transcriptsWaiting.isEmpty {
+            let count = controller.transcriptsWaiting.count
+            Button("\(count) transcript\(count == 1 ? "" : "s") ready, note\(count == 1 ? "" : "s") waiting…") {
+                controller.showProcessingQueue()
+            }
+        }
+
         // Unreadable after two identical conversion failures (Vikunja #5283/#5404): Retry or Bin.
         if !controller.unreadableRecordings.isEmpty {
             let count = controller.unreadableRecordings.count

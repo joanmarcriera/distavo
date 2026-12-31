@@ -397,7 +397,7 @@ public enum Pipeline {
             return .use(.ollama(url: s.server.url, model: s.server.model))
         }
         if s.allowLocalFallback { return .use(.ollama(url: s.local.url, model: s.local.model)) }
-        return .deferred("Server Ollama offline; local fallback not allowed yet")
+        return .deferred("Ollama cannot be reached (Settings > Summaries)")
     }
 
     public static func processOne(
@@ -454,6 +454,7 @@ public enum Pipeline {
         }
 
         let target: SummariseTarget
+        var summariserAway: String?   // transcribe now, write the note when the summariser is back
         if let override = variant?.summariseOverride {
             // A forced re-summarise (retryTranscribeBigger passes no override;
             // retrySummariseBigger does) bypasses reachability/deferral: the
@@ -469,7 +470,12 @@ public enum Pipeline {
             case .use(let chosen):
                 target = chosen
             case .deferred(let why):
-                return ProcessResult(status: .deferredNeedLocal, base: base, message: why)
+                // Only the first note of a recording: `writeHeldNote` writes no variants and no rewrites.
+                guard variant == nil, isFirstNote else {
+                    return ProcessResult(status: .deferredNeedLocal, base: base, message: why)
+                }
+                summariserAway = why
+                target = .ollama(url: "", model: "")   // never used: the run ends with the transcript saved
             case .unavailable(let why):
                 // Permanent on this Mac — record it so the user sees a note-less
                 // recording explained, instead of it being retried every scan.
@@ -856,14 +862,17 @@ public enum Pipeline {
                 catch { print("[Distavo] could not save \(base).segments.json: \(error.localizedDescription)") }
             }
 
-            if let hold {
+            if let waiting = hold ?? summariserAway {
                 let twin = alsoCaptured.map {
                     [DuplicateCallDetector.alsoCapturedLine(otherBase: $0.otherBase, isPrimary: $0.isPrimary)]
                 } ?? []
                 state.markHeld(base, HeldNote(fileSize: DistavoState.fileSize(path), footer: provenanceFooter(from: result),
                                               notes: ((result[LongRecording.notesKey] as? [String]) ?? []) + twin))
                 LongRecording.removeCaches(workDir: workDir, base: base)
-                return ProcessResult(status: .held, base: base, message: hold, transcriptPath: transcriptPath,
+                // After `markHeld`, which clears a deferral. `.held` is the gate's own answer; this one is retried.
+                if hold == nil { state.markDeferred(base, retryAfter: summariserRecheckSeconds) }
+                return ProcessResult(status: hold == nil ? .deferredNeedLocal : .held, base: base, message: waiting,
+                                     transcriptPath: transcriptPath,
                                      detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
             }
             deps.onPhase?(.summarising)

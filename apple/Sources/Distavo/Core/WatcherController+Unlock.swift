@@ -41,17 +41,6 @@ extension WatcherController {
         unlock.start()
     }
 
-    /// Waiting notes whose recording was deleted meanwhile: no scan lists them, and the transcript is enough. Called
-    /// with the scan lock held.
-    func writeWaitingNotesWithoutRecording(config cfg: Config, store: DistavoState.Store) async {
-        guard noteHoldReason == nil else { return }
-        let recordings = Config.resolvePath(cfg.recordingsDir)
-        for base in store.heldBases() where (store.deferredUntil(base) ?? .distantPast) <= Date() {
-            guard Self.recordingURL(forBase: base, in: recordings) == nil else { continue }
-            handle(await Pipeline.writeHeldNote(base: base, sourcePath: nil, config: cfg, deps: deps))
-        }
-    }
-
     /// The first note that has to wait is explained once; after that the menu and the Notes window say it.
     func announceWaitingNote() {
         guard unlock.shouldAnnounceWaiting() else { return }

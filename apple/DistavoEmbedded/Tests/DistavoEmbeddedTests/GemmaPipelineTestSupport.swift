@@ -27,7 +27,8 @@ final class GemmaRig: @unchecked Sendable {
     let transcribes = Counter()
     let ollamaChecks = Counter()
     private let lock = NSLock()
-    private var segments: [[String: Any]] = []
+    private var segments: [[String: Any]] = [
+        ["start": 0.0, "end": 4.0, "text": "hello there everyone", "speaker": "SPEAKER_00"]]
     private var language: String?
 
     /// `weights`: a local folder of the model files to "download" (copied, so

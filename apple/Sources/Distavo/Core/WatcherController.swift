@@ -110,6 +110,8 @@ final class WatcherController: ObservableObject {
     /// "Day Board…" in the menu: follows `cockpit.day_board`.
     @Published var dayBoardAvailable = false
     #endif
+    /// Transcribed recordings whose note waits for a summariser (Ollama or an on-device model), not for the unlock.
+    @Published var transcriptsWaiting: [String] = []
     #if UNLOCK_ENABLED
     /// The one-time unlock (WatcherController+Unlock.swift, docs/unlock-design.md); App Store edition only.
     let unlock = WatcherController.makeUnlockCenter()
@@ -418,6 +420,7 @@ final class WatcherController: ObservableObject {
         #if UNLOCK_ENABLED
         notesWaiting = noteHoldReason == nil ? [] : store()?.heldBases() ?? []
         #endif
+        transcriptsWaiting = noteHoldReason == nil ? store()?.heldBases() ?? [] : []
     }
 
     /// Menu "Retry": release every unreadable recording and rescan (Vikunja #5404).
@@ -617,8 +620,8 @@ final class WatcherController: ObservableObject {
         #if UNLOCK_ENABLED
         await unlock.waitForFirstAnswer()   // one short wait after launch, never again
         unlock.refreshInBackgroundIfNeeded()   // not awaited: the scan lock is held and an App Store call can hang
-        await writeWaitingNotesWithoutRecording(config: cfg, store: store)
         #endif
+        await writeWaitingNotesWithoutRecording(config: cfg, store: store)
         let pending = DistavoState.iterPending(
             recordingsDir: Config.resolvePath(cfg.recordingsDir), state: store, skippingHeld: noteHoldReason != nil)
         if pending.isEmpty {
@@ -739,12 +742,15 @@ final class WatcherController: ObservableObject {
             #endif
 
         case .deferredNeedLocal:
-            status = "Needs local Ollama"
+            let transcribed = result.transcriptPath != nil
+            status = transcribed ? "Transcribed, note waiting: \(result.base)" : "Waiting for a summary model: \(result.base)"
             if !deferredBases.contains(result.base) {
                 deferredBases.insert(result.base)
-                log("Deferred — server Ollama offline: \(result.base)")
-                notifier.notify(title: "Server Ollama offline",
-                                body: "Enable ‘Use local Ollama’ to process \(result.base).")
+                log((transcribed ? "Transcribed, the note is waiting" : "Deferred") + " — \(result.message): \(result.base)")
+                notifier.notify(title: transcribed ? "Transcribed. The note is waiting" : "The note is waiting",
+                                body: (transcribed ? "The transcript of \(result.base) is saved. " : "\(result.base): ")
+                                    + "Distavo writes the note when it can reach Ollama or the model chosen in "
+                                    + "Settings > Summaries.")
             }
         case .deferred:
             status = "Waiting to retry: \(result.base)"

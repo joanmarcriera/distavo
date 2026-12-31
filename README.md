@@ -1,12 +1,12 @@
 # Distavo
 
-**Website:** [distavo.com](https://distavo.com)
+**Website:** [distavo.com](https://distavo.com) · **[Mac App Store](https://apps.apple.com/app/id6785437932)** (one payment) · **[Free download](https://github.com/joanmarcriera/distavo/releases/latest)** (same MIT code)
 
 ![CI](https://github.com/Joanmarcriera/distavo/actions/workflows/ci.yml/badge.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![macOS](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
 
-> Drop a recording in a folder, get a tidy Markdown meeting note back.
+> Record a meeting on your Mac, or drop a recording in a folder, and get a tidy Markdown note back.
 
 **Distavo** is a native macOS menu-bar app that watches a folder for audio/video
 recordings and automatically turns each new one into a structured Markdown
@@ -55,8 +55,8 @@ for you, and only ever talks to the URLs you configure.
 
 ## Install
 
-Distavo is heading to the **Mac App Store** and **Setapp**; a notarized
-direct-download build is published on [GitHub Releases](https://github.com/Joanmarcriera/distavo/releases).
+Get Distavo from the **[Mac App Store](https://apps.apple.com/app/id6785437932)**, or download the free notarized
+build from [GitHub Releases](https://github.com/joanmarcriera/distavo/releases). Both need macOS 14 or later and Apple Silicon.
 
 To build from source you need [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 (`brew install xcodegen`):
@@ -132,8 +132,7 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 ## Roadmap
 
-Planned direction (direct download → Setapp → Mac App Store) is described in
-[ROADMAP.md](ROADMAP.md).
+Planned direction is described in [ROADMAP.md](ROADMAP.md).
 
 ## License
 

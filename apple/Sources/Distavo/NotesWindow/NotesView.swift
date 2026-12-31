@@ -102,6 +102,11 @@ struct NotesView: View {
             SplitRecordingSheet(entry: entry, controller: controller, close: { splitting = nil })
         }
         .sheet(item: $renaming) { entry in renameSheet(entry) }
+        #if UNLOCK_ENABLED
+        .sheet(isPresented: Binding(get: { controller.showsUnlockSheet }, set: { controller.showsUnlockSheet = $0 })) {
+            WaitingNotesSheet(controller: controller, unlock: controller.unlock)
+        }
+        #endif
     }
 
     // MARK: List
@@ -133,6 +138,9 @@ struct NotesView: View {
             if model.scope == .inside { insideControls }
             Divider()
             list
+            #if UNLOCK_ENABLED
+            UnlockLine(controller: controller, unlock: controller.unlock)
+            #endif
             Divider()
             footer
         }

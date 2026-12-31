@@ -110,6 +110,13 @@ final class WatcherController: ObservableObject {
     /// "Day Board…" in the menu: follows `cockpit.day_board`.
     @Published var dayBoardAvailable = false
     #endif
+    #if UNLOCK_ENABLED
+    /// The one-time unlock (WatcherController+Unlock.swift, docs/unlock-design.md); App Store prototype, not compiled by default.
+    let unlock = WatcherController.makeUnlockCenter()
+    /// Recordings whose note is waiting for the unlock, read from their markers.
+    @Published var notesWaiting: [String] = []
+    @Published var showsUnlockSheet = false
+    #endif
     private let needsOnboarding: Bool
     private let activityLog = ActivityLog()
 
@@ -168,6 +175,9 @@ final class WatcherController: ObservableObject {
         self.deps.onPhase = { [weak self] phase in
             Task { @MainActor in self?.handlePhase(phase) }
         }
+        #if UNLOCK_ENABLED
+        self.deps.noteGate = unlockGate()
+        #endif
         // A live recording flips the icon immediately (capture is a separate
         // ObservableObject, so observe it explicitly).
         recordingCancellable = capture.$isRecording
@@ -271,6 +281,9 @@ final class WatcherController: ObservableObject {
         wireDayMap()   // the day map's window; nothing happens unless `recording.day_map` is on
         #if EDITION_DIRECT
         wireDayBoard()   // the day board; nothing happens unless `cockpit.day_board` is on
+        #endif
+        #if UNLOCK_ENABLED
+        wireUnlock()
         #endif
         capture.applyRecordHotkeyConfig()   // #4001: the global start/stop shortcut, from launch
         notifier.requestAuthorization()
@@ -402,6 +415,9 @@ final class WatcherController: ObservableObject {
         failedRecordings = store()?.failedBases() ?? []
         tooShortRecordings = store()?.tooShortBases() ?? []
         unreadableRecordings = store()?.unreadableBases() ?? []
+        #if UNLOCK_ENABLED
+        notesWaiting = noteHoldReason == nil ? [] : store()?.heldBases() ?? []
+        #endif
     }
 
     /// Menu "Retry": release every unreadable recording and rescan (Vikunja #5404).
@@ -598,8 +614,13 @@ final class WatcherController: ObservableObject {
 
         let cfg = config
         guard let store = store() else { return }
+        #if UNLOCK_ENABLED
+        await unlock.waitForFirstAnswer()   // only right after launch
+        await unlock.refreshIfNeeded()
+        await writeWaitingNotesWithoutRecording(config: cfg, store: store)
+        #endif
         let pending = DistavoState.iterPending(
-            recordingsDir: Config.resolvePath(cfg.recordingsDir), state: store)
+            recordingsDir: Config.resolvePath(cfg.recordingsDir), state: store, skippingHeld: noteHoldReason != nil)
         if pending.isEmpty {
             if !isPaused { status = "Idle" }
             refreshActivity()
@@ -619,6 +640,15 @@ final class WatcherController: ObservableObject {
 
     /// Helpers for WatcherController+Queue (it cannot write the private(set) state).
     func setStatus(_ text: String) { status = text }
+
+    /// Why new notes have to wait right now; always nil unless the unlock prototype is compiled in.
+    var noteHoldReason: String? {
+        #if UNLOCK_ENABLED
+        return unlockHoldReason
+        #else
+        return nil
+        #endif
+    }
 
     /// One processing pass under the single-flight lock for the +Queue extension
     /// (waits for a running scan, like `runVariant`). `onlyIf` is re-checked once
@@ -699,6 +729,13 @@ final class WatcherController: ObservableObject {
             notifier.notify(title: "Recording too short — delete it?",
                             body: "\(result.base): \(result.message). Delete it from the Distavo menu, "
                                 + "or lower the minimum in Settings and choose Process now.")
+
+        case .held:
+            status = "Transcribed: \(result.base)"
+            log("Transcribed, no note yet — \(result.message): \(result.base)")
+            #if UNLOCK_ENABLED
+            announceWaitingNote()
+            #endif
 
         case .deferredNeedLocal:
             status = "Needs local Ollama"

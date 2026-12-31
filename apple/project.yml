@@ -1,6 +1,10 @@
 # XcodeGen spec — generates Distavo.xcodeproj (committable, diff-able).
 # Regenerate after editing:  cd apple && xcodegen generate
 name: Distavo
+# The one-time unlock prototype (docs/unlock-design.md): left out unless DISTAVO_UNLOCK=YES is set for `xcodegen generate`.
+include:
+  - path: project-unlock.yml
+    enable: ${DISTAVO_UNLOCK}
 options:
   bundleIdPrefix: uk.co.riera
   deploymentTarget:

@@ -1,0 +1,11 @@
+# Adds the one-time unlock prototype (docs/unlock-design.md) to the App Store target, and to no other:
+#   DISTAVO_UNLOCK=YES xcodegen generate     # with it
+#   xcodegen generate                        # without it (what every release does)
+targets:
+  Distavo-AppStore:
+    settings:
+      base:
+        DISTAVO_UNLOCK_FLAG: UNLOCK_ENABLED
+    dependencies:
+      - package: DistavoCore
+        product: DistavoUnlock

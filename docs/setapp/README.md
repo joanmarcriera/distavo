@@ -1,5 +1,10 @@
 # Distavo → Setapp: submission packet (index)
 
+> **State on 31 Dec 2026.** Setapp accepted Distavo for single-app sale ($29 once, no trial), not for the membership. The account, the app ID
+> `uk.co.riera.distavo-setapp`, the price and the policy links are in place. The framework (5.6.0, Swift package) is in the Setapp target:
+> `apple/project.yml`, `apple/configs/Setapp.xcconfig`, `apple/Sources/Distavo/Core/SetappEdition.swift`. Listing texts: `LISTING_DRAFT.md`.
+> Where the older text below differs, this note is right.
+
 Status as of 2026-10-25, for Distavo 1.20.0 (build 23). **Nothing is submitted.** Setapp
 application, vendor dashboard, SDK/public key and the upload are Marc's (human account steps).
 Channel: Single App Distribution, USD 29 one-off (`docs/setapp-submission.md` §1); Membership was

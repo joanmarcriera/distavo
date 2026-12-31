@@ -97,6 +97,13 @@ verify_edition() {
     return 1
   fi
 
+  # Setapp rejects a build without its framework (marker __scv__) or its public key.
+  if [[ "$EDITION" == "setapp" ]]; then
+    [[ -f "$app/Contents/Resources/setappPublicKey.pem" ]] || { echo "setapp: setappPublicKey.pem is missing" >&2; return 1; }
+    strings -a "$app/Contents/MacOS/Distavo" > "$BUILD_DIR/strings.txt"
+    grep -q "__scv__" "$BUILD_DIR/strings.txt" || { echo "setapp: the Setapp framework is not linked" >&2; return 1; }
+  fi
+
   echo "    verified: $got_id, Sparkle=$has_sparkle"
 }
 
@@ -128,21 +135,7 @@ package_distribution_zip() {
 
   rm -f -- "$zip"
 
-  if [[ "$EDITION" == "setapp" ]]; then
-    local -r package_root="$BUILD_DIR/setapp-package"
-    local -r icon_source="Resources/Assets.xcassets/AppIcon.appiconset/icon_512@2x.png"
-
-    [[ -d "$app" ]] || { echo "missing app bundle: $app" >&2; return 1; }
-    [[ -f "$icon_source" ]] || { echo "missing Setapp AppIcon.png source: $icon_source" >&2; return 1; }
-
-    rm -rf -- "$package_root"
-    mkdir -p -- "$package_root"
-    ditto "$app" "$package_root/Distavo.app"
-    cp "$icon_source" "$package_root/AppIcon.png"
-    ditto -c -k "$package_root" "$zip"
-    return 0
-  fi
-
+  # Setapp takes exactly one .app at the top level and nothing else; it reads the icon from the bundle.
   ditto -c -k --keepParent "$app" "$zip"
 }
 

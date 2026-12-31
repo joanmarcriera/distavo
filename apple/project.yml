@@ -42,6 +42,10 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.6.4"
+  # Setapp's licence check and updates. Only the Distavo-Setapp target depends on it.
+  Setapp:
+    url: https://github.com/MacPaw/Setapp-framework.git
+    from: "5.6.0"
 targetTemplates:
   DistavoApp:
     type: application
@@ -99,6 +103,12 @@ targets:
       Debug: configs/Setapp.xcconfig
       Release: configs/Setapp.xcconfig
       Release-AppStore: configs/Setapp.xcconfig
+    dependencies:
+      - package: Setapp
+    sources:
+      # Must land in Contents/Resources under exactly this name, or the framework refuses to run.
+      - path: setapp/setappPublicKey.pem
+        buildPhase: resources
     settings:
       base:
         # Setapp requires a hand-authored Info.plist (NSUpdateSecurityPolicy etc.).

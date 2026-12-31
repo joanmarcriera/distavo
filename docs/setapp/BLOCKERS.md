@@ -1,5 +1,10 @@
 # Distavo → Setapp: Precise Blocker Analysis
 
+> **State on 31 Dec 2026.** Setapp accepted Distavo for single-app sale ($29 once, no trial), not for the membership. The account, the app ID
+> `uk.co.riera.distavo-setapp`, the price and the policy links are in place. The framework (5.6.0, Swift package) is in the Setapp target:
+> `apple/project.yml`, `apple/configs/Setapp.xcconfig`, `apple/Sources/Distavo/Core/SetappEdition.swift`. Listing texts: `LISTING_DRAFT.md`.
+> Where the older text below differs, this note is right.
+
 Audit date: 2026-07-10. Based on repo state at main (v1.8.0 / build 9),
 official Setapp docs (docs.setapp.com 2026), and code review of the full
 `apple/` source tree.

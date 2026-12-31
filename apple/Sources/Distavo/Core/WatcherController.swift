@@ -420,7 +420,7 @@ final class WatcherController: ObservableObject {
         #if UNLOCK_ENABLED
         notesWaiting = noteHoldReason == nil ? [] : store()?.heldBases() ?? []
         #endif
-        transcriptsWaiting = noteHoldReason == nil ? store()?.heldBases() ?? [] : []
+        transcriptsWaiting = noteHoldReason == nil ? store().map { Pipeline.waitingTranscripts(config: config, store: $0) } ?? [] : []
     }
 
     /// Menu "Retry": release every unreadable recording and rescan (Vikunja #5404).
@@ -620,12 +620,13 @@ final class WatcherController: ObservableObject {
         #if UNLOCK_ENABLED
         await unlock.waitForFirstAnswer()   // one short wait after launch, never again
         unlock.refreshInBackgroundIfNeeded()   // not awaited: the scan lock is held and an App Store call can hang
-        #endif
         await writeWaitingNotesWithoutRecording(config: cfg, store: store)
+        #endif
         let pending = DistavoState.iterPending(
             recordingsDir: Config.resolvePath(cfg.recordingsDir), state: store, skippingHeld: noteHoldReason != nil)
         if pending.isEmpty {
             if !isPaused { status = "Idle" }
+            refreshFailedRecordings()
             refreshActivity()
             await removeWorkWavsAfterPass()   // off unless `storage.remove_work_wavs`; the lock is held
             return
@@ -752,6 +753,7 @@ final class WatcherController: ObservableObject {
                                     + "Distavo writes the note when it can reach Ollama or the model chosen in "
                                     + "Settings > Summaries.")
             }
+            refreshFailedRecordings()   // the menu line and "Open Transcript", also in the middle of a long pass
         case .deferred:
             status = "Waiting to retry: \(result.base)"
             log("Deferred — \(result.message): \(result.base)")
@@ -759,6 +761,7 @@ final class WatcherController: ObservableObject {
             if let notice = result.deferralNotice {
                 notifier.notify(title: "Recording is still waiting", body: "\(result.base): \(notice)")
             }
+            refreshFailedRecordings()
         case .failed:
             status = "Failed: \(result.base)"
             lastError = "\(result.base): \(result.message)"

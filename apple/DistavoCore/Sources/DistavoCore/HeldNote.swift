@@ -4,11 +4,8 @@ import Foundation
 // no note yet, whether its note may be written. When it may not, the recording is still transcribed and everything of its
 // transcript is saved; only the summary is left out, the recording gets a `.noteheld` marker (`Store.markHeld`) and the
 // result is `.held`. Once the gate lets it through, the next scan writes the note from the SAVED transcript: nothing is
-// transcribed twice and corrections made meanwhile are kept. Without a gate nothing is held back for that reason, and a
-// note held by an earlier build is written.
-//
-// The same marker serves a recording whose summariser is away (Ollama not set up yet or not reachable, an on-device model
-// still downloading): it is transcribed, the note waits, and the result is `.deferredNeedLocal`, looked at once a minute.
+// transcribed twice and corrections made meanwhile are kept. Without a gate nothing here runs, except that a note held by
+// an earlier build is written.
 
 public struct NoteGate {
     /// Why the first note of this recording has to wait, or nil. The base is the recording's own, never a variant's.
@@ -37,9 +34,6 @@ public struct HeldNote: Codable, Equatable, Sendable {
 
 extension Pipeline {
 
-    /// How long a transcribed recording waits before Distavo looks for its summariser again.
-    static let summariserRecheckSeconds: TimeInterval = 60
-
     static func hasSavedTranscript(workDir: URL, base: String) -> Bool {
         let text = try? String(contentsOf: cachedTranscriptURL(workDir: workDir, base: base), encoding: .utf8)
         return !(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -63,7 +57,6 @@ extension Pipeline {
         }
         state.markProcessing(base)
         var result = await regenerate(base: base, options: .init(), config: config, deps: deps, sourcePath: sourcePath, held: held)
-        if result.transcriptPath == nil { result.transcriptPath = transcriptPath }   // the transcript is there either way
         // `regenerate` speaks of a note that exists; there is none yet.
         let message = result.message.replacingOccurrences(of: " — the note was left as it is; try again later", with: "")
             .replacingOccurrences(of: " — the note was left as it is", with: "")
@@ -81,12 +74,7 @@ extension Pipeline {
         case .failed:
             state.markFailed(base, message)   // the hold stays, so Retry starts from the transcript
             result = result.saying(message)
-        case .deferredNeedLocal:
-            // No summariser yet: one cheap question a minute, so the note follows soon after one is there.
-            state.clearProcessing(base)
-            state.markDeferred(base, retryAfter: summariserRecheckSeconds)
-            result = result.saying(message)
-        case .deferred:
+        case .deferredNeedLocal, .deferred:
             state.clearProcessing(base)
             state.markDeferred(base, retryAfter: min(1800, 60 * pow(2, Double(state.deferredAttempt(base)))))
             result = result.saying(message)

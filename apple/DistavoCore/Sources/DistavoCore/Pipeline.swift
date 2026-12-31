@@ -424,7 +424,13 @@ public enum Pipeline {
             return ProcessResult(status: .skipped, base: base,
                                  message: "already processed", notePath: state.notePath(base))
         }
-        if !DistavoState.waitUntilStable(path, checks: stableChecks, delay: stableDelay) {
+        // Transcribed earlier and still without a note (`WaitingTranscript`): this run starts from that transcript.
+        let waiting = variant == nil ? WaitingTranscript.load(workDir: workDir, base: base) : nil
+        if let waiting, waiting.isOfAnother(than: path, in: recordingsDir) {
+            return ProcessResult(status: .skipped, base: base, message: "\(waiting.recording) has the same name and is waiting for its note")
+        }
+        let isWaiting = waiting?.isOf(path, in: recordingsDir) ?? false
+        if !isWaiting, !DistavoState.waitUntilStable(path, checks: stableChecks, delay: stableDelay) {
             return ProcessResult(status: .skipped, base: base, message: "file still changing")
         }
         if state.isProcessing(base) {
@@ -470,7 +476,7 @@ public enum Pipeline {
             case .use(let chosen):
                 target = chosen
             case .deferred(let why):
-                // Only the first note of a recording: `writeHeldNote` writes no variants and no rewrites.
+                // Only the first note of a recording: a variant or a rewrite has a transcript to read already.
                 guard variant == nil, isFirstNote else {
                     return ProcessResult(status: .deferredNeedLocal, base: base, message: why)
                 }
@@ -549,11 +555,23 @@ public enum Pipeline {
         let participants = hints?.participants?.trimmingCharacters(in: .whitespacesAndNewlines)
         let calendarAttendees = CalendarLookup.promptAttendees(participants: participants, match: calendarMatch, config: config)
 
+        let transcribeSettings = WaitingTranscript.settings(transcribeConfig, workDir: workDir, base: base)
+        let saved = isWaiting ? waiting?.start(settings: transcribeSettings, workDir: workDir, base: base) : nil
+        let corrected = saved?.correctedText   // the owner's own transcript: read, never rewritten
+        if let summariserAway, saved != nil {
+            state.clearProcessing(base)
+            state.markDeferred(base, retryAfter: summariserRecheckSeconds, countsAsAttempt: false)
+            return ProcessResult(status: .deferredNeedLocal, base: base, message: summariserAway,
+                                 transcriptPath: cachedTranscriptURL(workDir: workDir, base: base))
+        }
+
         do {
             // A re-run must never leave the previous run's timed transcript
             // behind (#2943): export would pair it with the new note.
-            try? FileManager.default.removeItem(at: TranscriptSegments.url(workDir: workDir, base: base))
-            TranscriptEditStore.removeOriginals(workDir: workDir, base: base)   // #2951: edits belonged to the old transcript
+            if corrected == nil {
+                try? FileManager.default.removeItem(at: TranscriptSegments.url(workDir: workDir, base: base))
+                TranscriptEditStore.removeOriginals(workDir: workDir, base: base)   // #2951: edits belonged to the old transcript
+            }
             let wavPath = workDir.appendingPathComponent("\(base).wav")
             var timings = PhaseTimings()   // #4018: one line per file saying where the time went
             var phaseStart = Date()
@@ -563,7 +581,10 @@ public enum Pipeline {
             var isDaySession = false       // a day-mode take on a Mac where day mode is allowed
             func withTimings(_ r: ProcessResult) -> ProcessResult {
                 // Every `.done` exit comes through here: the long-recording part caches (#6759) have served.
-                if r.status == .done { LongRecording.removeCaches(workDir: workDir, base: base) }
+                if r.status == .done {
+                    LongRecording.removeCaches(workDir: workDir, base: base)
+                    WaitingTranscript.remove(workDir: workDir, base: base)
+                }
                 lap("summarise+note")
                 print("[Distavo] " + timings.logLine)
                 // The template line goes with a note that was written, not with every deferred retry.
@@ -630,7 +651,7 @@ public enum Pipeline {
             // Empty rooms (docs/day-mode.md, `day_mode.skip_silent_takes`): a day take nobody spoke in is set aside
             // here, before language detection or any speech model. Only a take nothing else speaks for: no typed
             // notes, key moment or protected part, no earlier decision to keep it and no note. Unsure = transcribe.
-            if config.dayMode.skipSilentTakes, variant == nil, let detect = deps.speechActivity,
+            if config.dayMode.skipSilentTakes, variant == nil, saved == nil, let detect = deps.speechActivity,
                let allowed = deps.dayModeAllowed, allowed(config),
                let session = DaySession.load(workDir: workDir, base: sourceBase),
                session.kept != true, session.takeProtection == nil,
@@ -656,16 +677,23 @@ public enum Pipeline {
                 }
                 lap("speech check")
             }
-            deps.onPhase?(.transcribing)
+            if saved == nil { deps.onPhase?(.transcribing) }
             // #6759: a long recording goes to the engine in bounded parts (memory and CoreML buffers grew with the
             // length of the file; 4 h 21 min aborted the app), then the parts are stitched back together.
             let longParts = LongRecording.plan(wav: wavPath)
-            var result = longParts.isEmpty
-                ? try await deps.transcribe(wavPath, transcribeConfig)
-                : try await LongRecording.transcribe(wav: wavPath, parts: longParts, base: base, workDir: workDir,
+            // One plain assignment per branch (see `noteDate` below about awaits inside conditional expressions).
+            var result: [String: Any]
+            if saved != nil, let answer = WaitingTranscript.result(workDir: workDir, base: base) {
+                result = answer
+            } else if longParts.isEmpty {
+                result = try await deps.transcribe(wavPath, transcribeConfig)
+            } else {
+                result = try await LongRecording.transcribe(wav: wavPath, parts: longParts, base: base, workDir: workDir,
                                                      config: transcribeConfig, transcribe: deps.transcribe,
                                                      voices: config.transcribe.voiceProfiles || deps.voiceModelReady()
                                                         ? deps.voiceEmbeddings : nil)
+            }
+            let engineResult = result   // what `WaitingTranscript` keeps: the steps below run again on it
             lap("transcribe")
             var channelLabelled = false   // owner is SPEAKER_00 by construction (ChannelSpeakerLabeller)
             var stereoNeeded = false      // a stereo original that a reprocess would read again
@@ -783,7 +811,7 @@ public enum Pipeline {
                 TranscriptCleaner.segments(from: result), replacements: transcribeConfig.replacements)
             // Safety net (#3951): a mis-heard slur never reaches the transcript, segments or summary prompt.
             let guarded = OffensiveWordGuard.apply(cleanedOnce)
-            let clean = guarded.text
+            let clean = corrected ?? guarded.text
             GuardReport.store(guarded.flagged, workDir: workDir, base: base)
             // D082: what the top-of-note warnings block can say (used only with `notes.warnings_on_top`).
             var noteWarnings = NoteWarnings.Signals(wordsRemoved: guarded.flagged,
@@ -828,20 +856,22 @@ public enum Pipeline {
                     return kept
                 }
             }
-            // Which of the user's global terms were really heard (Settings shows "last used", #3584).
-            VocabularyUsage.record(terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir)
+            // Which of the user's global terms were really heard (Settings shows "last used", #3584). Once per transcript.
+            if saved == nil { VocabularyUsage.record(terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir)
             // A different language or different people than last time: offer to clear unheard terms (#3584).
             VocabularyClearOffer.observe(language: dominantCode, participants: participants,
-                                         terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir)
+                                         terms: config.transcribe.vocabulary, transcript: clean, workDir: workDir) }
             let transcriptPath = workDir.appendingPathComponent("\(base).transcript.clean.txt")
-            try? (clean + "\n").write(to: transcriptPath, atomically: true, encoding: .utf8)
+            if corrected == nil { try? (clean + "\n").write(to: transcriptPath, atomically: true, encoding: .utf8) }
             // For "Regenerate Note…" (#2947): keep the detected language beside it.
             TranscriptMeta.store(dominant: dominantCode, ownerSpeaker: ownerByVoice ?? (channelLabelled ? "SPEAKER_00" : nil),
                                  workDir: workDir, base: base)
             // The names given by voice are a rename mapping (Rename Speakers can change or reset them), marked
             // `byVoice`: recognised, not confirmed by the owner. A reprocess starts from fresh labels, so with
             // voices switched on a mapping left from an earlier run goes when nobody was recognised this time.
-            if !voiceNames.isEmpty {
+            if corrected != nil {
+                // The names on disk go with the owner's transcript.
+            } else if !voiceNames.isEmpty {
                 try? SpeakerNames(names: voiceNames, byVoice: voicePeople).encoded()
                     .write(to: SpeakerNames.url(workDir: workDir, base: base), options: .atomic)
             } else if config.transcribe.voiceProfiles, deps.voiceEmbeddings != nil {
@@ -850,7 +880,9 @@ public enum Pipeline {
             // Timed twin of the clean transcript for exports/viewer (#2943).
             // Best-effort: a failure to write it must never fail the recording.
             var timedForNote: TranscriptSegments?   // tracked terms / duration (#2954)
-            if var timed = TranscriptSegments(whisperXResult: result)?.droppingSilenceHallucinations(),
+            if corrected != nil {
+                timedForNote = TranscriptSegments.load(workDir: workDir, base: base)
+            } else if var timed = TranscriptSegments(whisperXResult: result)?.droppingSilenceHallucinations(),
                !timed.segments.isEmpty {   // silence phrases leave the timed twin too (#4025)
                 // Same replacement map as the clean transcript, so SRT/DOCX/PDF
                 // exports spell the term like the note does (Vikunja #2939).
@@ -862,18 +894,38 @@ public enum Pipeline {
                 catch { print("[Distavo] could not save \(base).segments.json: \(error.localizedDescription)") }
             }
 
-            if let waiting = hold ?? summariserAway {
+            if let hold {
                 let twin = alsoCaptured.map {
                     [DuplicateCallDetector.alsoCapturedLine(otherBase: $0.otherBase, isPrimary: $0.isPrimary)]
                 } ?? []
                 state.markHeld(base, HeldNote(fileSize: DistavoState.fileSize(path), footer: provenanceFooter(from: result),
                                               notes: ((result[LongRecording.notesKey] as? [String]) ?? []) + twin))
                 LongRecording.removeCaches(workDir: workDir, base: base)
-                // After `markHeld`, which clears a deferral. `.held` is the gate's own answer; this one is retried.
-                if hold == nil { state.markDeferred(base, retryAfter: summariserRecheckSeconds) }
-                return ProcessResult(status: hold == nil ? .deferredNeedLocal : .held, base: base, message: waiting,
-                                     transcriptPath: transcriptPath,
+                WaitingTranscript.remove(workDir: workDir, base: base)   // the held note has its own way back
+                return ProcessResult(status: .held, base: base, message: hold, transcriptPath: transcriptPath,
                                      detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
+            }
+            // Kept until the note is written, so that no failure or absence of the summariser costs a second transcription.
+            var kept = saved != nil
+            if variant == nil, isFirstNote, corrected == nil {
+                kept = WaitingTranscript(
+                    recording: DistavoState.relativePath(recordingsDir: recordingsDir, path: path),
+                    fileSize: DistavoState.fileSize(path), settings: transcribeSettings,
+                    transcriptHash: WaitingTranscript.hash(clean + "\n")).save(result: engineResult, workDir: workDir, base: base)
+            }
+            if let summariserAway {
+                state.clearProcessing(base)
+                if kept {
+                    LongRecording.removeCaches(workDir: workDir, base: base)
+                    state.markDeferred(base, retryAfter: summariserRecheckSeconds, countsAsAttempt: false)
+                } else {   // the next try transcribes again: seldom
+                    state.markDeferred(base, retryAfter: min(1800, 60 * pow(2, Double(state.deferredAttempt(base)))))
+                }
+                var away = ProcessResult(status: .deferredNeedLocal, base: base, message: summariserAway,
+                                         transcriptPath: transcriptPath,
+                                         detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
+                away.dayModeCheck = dayModeCheck
+                return away
             }
             deps.onPhase?(.summarising)
             // The note language (Vikunja #2147, #2956): a per-recording
@@ -914,15 +966,24 @@ public enum Pipeline {
                 let duration = created == nil ? nil : await deps.audioDurationSeconds(path)
                 noteDate = Pipeline.noteStart(for: path, created: created, duration: duration)
             }
+            // Speakers the owner renamed while the note waited, as Regenerate reads them.
+            var ownerLabel = ownerByVoice ?? (channelLabelled ? "SPEAKER_00" : config.userSpeaker)
+            var people = participants
+            if corrected != nil {
+                let renamed = SpeakerNames.regenerateContext(userSpeaker: ownerLabel, participants: participants,
+                                                             workDir: workDir, base: base)
+                ownerLabel = renamed.userSpeaker; people = renamed.participants
+            }
             var context = NoteContext(
                 noteOwner: config.noteOwner,
                 // Channel labels put the owner (left, microphone) on SPEAKER_00 whatever label the owner typed
                 // for the diariser's numbering.
-                userSpeaker: ownerByVoice ?? (channelLabelled ? "SPEAKER_00" : OwnerSpeakerLabel.effective(configured: config.userSpeaker, transcript: clean)),   // #3857
+                userSpeaker: corrected == nil && (ownerByVoice != nil || channelLabelled)
+                    ? ownerLabel : OwnerSpeakerLabel.effective(configured: ownerLabel, transcript: clean),   // #3857
                 // Known people (opt-in): what the owner wrote on the pages of the people in this meeting.
                 participants: config.summarise.knownPeople
-                    ? PeoplePages.participants(participants, alsoPresent: voicePeople, notesDir: notesDir)
-                    : participants,
+                    ? PeoplePages.participants(people, alsoPresent: voicePeople, notesDir: notesDir)
+                    : people,
                 meetingDate: noteDate,
                 promptStyle: config.summarise.promptStyle, noteLanguage: noteLanguage,
                 // Title/tags request (#2954); nil unless auto_title/auto_tags is on.
@@ -1245,6 +1306,9 @@ public enum Pipeline {
             state.clearProcessing(base)
             state.markDeferred(base, retryAfter: backoff)
             var deferred = ProcessResult(status: .deferred, base: base, message: retry.message)
+            if variant == nil, WaitingTranscript.exists(workDir: workDir, base: base) {
+                deferred.transcriptPath = cachedTranscriptURL(workDir: workDir, base: base)
+            }
             if case .defer(let notice) = DeferralPolicy.decide(error: retry, attemptsSoFar: attempt) { deferred.deferralNotice = notice }
             return deferred
         } catch is CancellationError {

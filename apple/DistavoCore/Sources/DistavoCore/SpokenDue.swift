@@ -28,7 +28,8 @@ public enum SpokenDue {
         var seen = Set<String>()
         let lexicons = (languages + ["en"]).filter { !$0.isEmpty && $0 != "auto" && seen.insert($0).inserted }
             .map { Lexicon(language: $0, cal: cal) }
-        func date(_ words: String) -> Date? {
+        func date(_ said: String) -> Date? {
+            let words = withoutEcho(said)
             for lex in lexicons { if let d = lex.date(words, day: day, cal: cal) { return d } }
             return nil
         }
@@ -56,6 +57,17 @@ public enum SpokenDue {
             guard let d = date(words) else { return raw }
             return ns.substring(with: m.range(at: 1)) + iso(d, cal)
         }.joined(separator: "\n")
+    }
+
+    /// "Dinsdag (interpreted from 'Dinsdag')" -> "Dinsdag": the model sometimes repeats the words in a bracket.
+    /// A bracket that says something else stays, and leaves the day in doubt.
+    static func withoutEcho(_ said: String) -> String {
+        guard let r = said.range(of: #"\s*\((interpreted from\s*)?["'“”‘’«»]?[^()]*?["'“”‘’«»]?\)$"#, options: [.regularExpression, .caseInsensitive])
+        else { return said }
+        let quotes = CharacterSet(charactersIn: "\"'“”‘’«»() ")
+        let outside = said[..<r.lowerBound].trimmingCharacters(in: quotes).lowercased()
+        let inside = said[r].replacingOccurrences(of: "interpreted from", with: "", options: .caseInsensitive).trimmingCharacters(in: quotes).lowercased()
+        return outside == inside ? outside : said
     }
 
     static func iso(_ d: Date, _ cal: Calendar) -> String {

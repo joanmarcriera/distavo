@@ -49,6 +49,14 @@ final class SpokenDueTests: XCTestCase {
         ] { XCTAssertEqual(due(words, language), "2026-10-\(day)", "\(language) \(words)") }
     }
 
+    func testWordsTheModelRepeatedInABracket() {
+        XCTAssertEqual(due("Dinsdag (interpreted from 'Dinsdag')", "nl"), "2026-10-20")
+        XCTAssertEqual(due("morgen (\"morgen\")", "nl"), "2026-10-15")
+        // A bracket that says something else is not an echo.
+        XCTAssertEqual(SpokenDue.withoutEcho("Friday (or Monday)"), "Friday (or Monday)")
+        XCTAssertEqual(SpokenDue.withoutEcho("Friday"), "Friday")
+    }
+
     func testTheDeadlineColumnKeepsTheWordsAndGetsTheDate() {
         let date = ISO8601DateFormatter().date(from: "2026-10-14T13:00:00Z")!
         let note = """

@@ -111,6 +111,9 @@ refund, Ask to Buy and Restore with a sandbox account.
 - Unit tests: `DistavoUnlockTests`, `HeldNoteTests`.
 - A Debug build in a test home (`DISTAVO_TEST_HOME`) never talks to the App Store:
   `DISTAVO_TEST_UNLOCK=new|bought|paid|offline` chooses the answers, `DISTAVO_TEST_OPEN=unlock` opens the sheet.
+- `ops/test-purchase.sh` runs the app's StoreKit code against Apple's local test store: buy, relaunch, refund, Ask to Buy, and
+  a failed payment. StoreKit refuses a purchase in an app without a window; Distavo's button is always in one. Passed on 31 December 2026, macOS 27.2. There the
+  original version was the marketing version, not the build number. Not covered: the sandbox, and an earlier buyer.
 - `apple/StoreKit/DistavoUnlock.storekit`: local purchases from Xcode. No scheme refers to it. Choose it by hand in Edit
   Scheme > Run > Options and do not commit that change. Its price is invented. The version there is `1.0` as in the sandbox.
 

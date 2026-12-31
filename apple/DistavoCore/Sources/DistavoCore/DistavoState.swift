@@ -316,6 +316,38 @@ public enum DistavoState {
             removeMarkers(suffix: "transientfail")
         }
 
+        // MARK: Held notes (`PipelineDeps.noteGate`)
+        //
+        // `.noteheld` (JSON, `HeldNote`): the recording is transcribed and its transcript saved, but its note has to
+        // wait. Not a failure and not a deferral: "Process now" and Retry leave it alone (transcribing again would only
+        // lose edits made to the transcript), and `Pipeline.writeHeldNote` writes the note from the saved transcript.
+        // It stays through a failed or deferred attempt, so the next one starts from the transcript too.
+
+        public func markHeld(_ base: String, _ held: HeldNote) {
+            write((try? String(decoding: JSONEncoder().encode(held), as: UTF8.self)) ?? "{}", marker(base, "noteheld"))
+            clearProcessing(base)
+            clearDeferred(base)
+        }
+
+        public func held(_ base: String) -> HeldNote? {
+            guard let data = try? Data(contentsOf: marker(base, "noteheld")) else { return nil }
+            return (try? JSONDecoder().decode(HeldNote.self, from: data)) ?? HeldNote()   // unreadable: still held
+        }
+
+        /// Same size rule as `isTooShort`: another recording under the same name is a new one.
+        public func isHeld(_ base: String, currentSize: Int? = nil) -> Bool {
+            guard let held = held(base) else { return false }
+            guard let currentSize, let recorded = held.fileSize else { return true }
+            return recorded == currentSize
+        }
+
+        public func clearHeld(_ base: String) { remove(marker(base, "noteheld")) }
+
+        /// Recordings whose note is waiting, sorted; one that failed since is listed as failed instead.
+        public func heldBases() -> [String] {
+            markers(suffix: "noteheld").map(\.base).filter { !isDone($0) && !isFailed($0) }
+        }
+
         /// Terminal recordings with their reason: the menu's one line each, with a Move to Bin action.
         public func unreadableBases() -> [(base: String, reason: String)] { markers(suffix: "unreadable") }
 
@@ -384,6 +416,7 @@ public enum DistavoState {
             clearDeferred(base)
             clearTooShort(base)
             clearUnreadable(base)
+            clearHeld(base)
         }
 
         public func markFailed(_ base: String, _ error: String) {
@@ -496,7 +529,6 @@ public enum DistavoState {
 
     }
 
-    /// List recordings still needing work (recursive, sorted, marker-filtered).
     /// The most recently modified note already on disk, if any.
     ///
     /// Lets the app seed its "last note" state at launch. Without this, the
@@ -524,9 +556,12 @@ public enum DistavoState {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
     }
 
+    /// List recordings still needing work (recursive, sorted, marker-filtered).
+    /// `skippingHeld`: leave out recordings whose note is waiting (`Store.markHeld`), while it still has to. The default
+    /// lists them, so a build that holds nothing back writes the notes an earlier one held.
     public static func iterPending(
         recordingsDir: URL, state: Store, extensions: Set<String> = supportedExtensions,
-        now: () -> Date = Date.init
+        skippingHeld: Bool = false, now: () -> Date = Date.init
     ) -> [URL] {
         let fm = FileManager.default
         guard let en = fm.enumerator(
@@ -547,6 +582,7 @@ public enum DistavoState {
             if state.isDone(base) || state.isProcessing(base) || state.isFailed(base) { continue }
             if state.isTooShort(base, currentSize: fileSize(url)) { continue }
             if state.isUnreadable(base, currentSize: fileSize(url)) { continue }
+            if skippingHeld, state.isHeld(base, currentSize: fileSize(url)) { continue }
 
             if let until = state.deferredUntil(base), until > now() { continue }
             pending.append(url)

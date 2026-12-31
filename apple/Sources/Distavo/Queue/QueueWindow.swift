@@ -252,6 +252,7 @@ private struct QueueRow: View {
         case .deferred: return "Waiting to retry"
         case .failed: return "Failed"
         case .tooShort: return "Too short"
+        case .held: return "Transcribed, note waiting"
         case .cancelled, .skipped: return "Skipped"
         }
     }
@@ -265,6 +266,7 @@ private struct QueueRow: View {
         case .deferred: return "pause.circle"
         case .failed: return "exclamationmark.triangle.fill"
         case .tooShort: return "scissors"
+        case .held: return "text.badge.clock"
         case .cancelled, .skipped: return "forward.circle"
         }
     }

@@ -164,6 +164,8 @@ extension Pipeline {
     public static func regenerate(
         base: String, options: RegenerateOptions, config: Config, deps: PipelineDeps,
         sourcePath: URL? = nil, now: Date = Date(),
+        // Set by `writeHeldNote` only: this is the first note of a recording that had to wait.
+        held: HeldNote? = nil,
         // Test seam: lets a unit test fail the final write to prove the rollback.
         writeNote: (String, URL) throws -> Void = { try $0.write(to: $1, atomically: true, encoding: .utf8) }
     ) async -> ProcessResult {
@@ -178,8 +180,13 @@ extension Pipeline {
             return ProcessResult(status: .failed, base: base,
                                  message: "state init failed: \(error.localizedDescription)")
         }
-        if state.isProcessing(base) {
+        if held == nil, state.isProcessing(base) {
             return ProcessResult(status: .skipped, base: base, message: "already being processed")
+        }
+        // A recording whose note is waiting (`HeldNote.swift`): not written this way either while it has to wait.
+        let isFirstNote = held == nil && state.isHeld(base) && !state.isDone(base)
+        if isFirstNote, let gate = deps.noteGate, let why = await gate.holdReason(base) {
+            return ProcessResult(status: .skipped, base: base, message: why)
         }
 
         // 1. The cached transcript. Absent for notes made before it was kept, or
@@ -284,7 +291,8 @@ extension Pipeline {
         let notePath = state.notePath(base)
         let previousText = try? String(contentsOf: notePath, encoding: .utf8)
         // Only the provenance part: the summary line describes the old summary (1.19).
-        let provenance = previousText.flatMap(provenanceFooter(in:)).map(NoteFooterLines.provenanceOnly) ?? ""
+        let provenance = previousText.flatMap(provenanceFooter(in:)).map(NoteFooterLines.provenanceOnly) ?? held?.footer ?? ""
+        context.summaryNotes += held?.notes ?? []
 
         let keyMoments = RecordingBookmarks.load(workDir: workDir, base: sourceBase)?.noteSection(
             segments: TranscriptSegments.load(workDir: workDir, base: base)
@@ -420,6 +428,7 @@ extension Pipeline {
             }
             rememberTitle(noteMeta, config: cfg, workDir: workDir, base: base, calendar: calendarMatch)   // #2954, #2946
             state.markDone(base)
+            if isFirstNote { await deps.noteGate?.noteWritten(base) }
             // The template this note now has, in the log and in the record (read-modify-write: the language stays).
             if !base.contains("@") {
                 TranscriptMeta.storeTemplate(TemplateRecord(resolvedTemplate), workDir: workDir, base: base, onlyIfPresent: true)

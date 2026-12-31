@@ -23,6 +23,8 @@ import Foundation
 public enum QueueItemState: String, Equatable, Sendable, CaseIterable {
     case waiting, copying, converting, transcribing, summarising
     case done, deferred, failed, tooShort, cancelled, skipped
+    /// Transcribed; the note is waiting (`Store.markHeld`).
+    case held
 
     /// A pipeline stage is executing for this item.
     public var isRunning: Bool {
@@ -105,10 +107,12 @@ public struct ProcessingQueue: Equatable, Sendable {
     public mutating func sync(pending: [PendingFile],
                               failed: [(base: String, error: String)],
                               tooShort: [(base: String, reason: String)],
+                              held: [(base: String, reason: String)] = [],
                               takenAt: Date) {
         let pendingByBase = Dictionary(pending.map { ($0.base, $0) }, uniquingKeysWith: { a, _ in a })
         let failedByBase = Dictionary(failed.map { ($0.base, $0.error) }, uniquingKeysWith: { a, _ in a })
         let shortByBase = Dictionary(tooShort.map { ($0.base, $0.reason) }, uniquingKeysWith: { a, _ in a })
+        let heldByBase = Dictionary(held.map { ($0.base, $0.reason) }, uniquingKeysWith: { a, _ in a })
 
         var keep: [QueueItem] = []
         for var item in items {
@@ -122,7 +126,7 @@ public struct ProcessingQueue: Equatable, Sendable {
                 keep.append(item)                      // stays until "Clear finished"
             case .cancelled:
                 if pendingByBase[item.base] != nil { keep.append(item) }   // else file is gone/handled
-            case .waiting, .failed, .tooShort, .deferred, .skipped:
+            case .waiting, .failed, .tooShort, .deferred, .skipped, .held:
                 if let p = pendingByBase[item.base] {
                     // Pending on disk again (backoff expired, marker cleared, file changed).
                     if item.state != .waiting { item.message = ""; item.finishedAt = nil }
@@ -132,6 +136,8 @@ public struct ProcessingQueue: Equatable, Sendable {
                     item.state = .failed; item.message = why; keep.append(item)
                 } else if let why = shortByBase[item.base] {
                     item.state = .tooShort; item.message = why; keep.append(item)
+                } else if let why = heldByBase[item.base] {
+                    item.state = .held; item.message = why; keep.append(item)
                 } else if item.state == .deferred {
                     keep.append(item)                  // deferral has no marker when "needs local Ollama"
                 }                                       // else resolved elsewhere: drop
@@ -151,6 +157,9 @@ public struct ProcessingQueue: Equatable, Sendable {
         }
         for (base, why) in tooShort where index(base) == nil && pendingByBase[base] == nil && failedByBase[base] == nil {
             items.append(QueueItem(base: base, sourcePath: nil, displayName: base, state: .tooShort, message: why))
+        }
+        for (base, why) in held where index(base) == nil && pendingByBase[base] == nil {
+            items.append(QueueItem(base: base, sourcePath: nil, displayName: base, state: .held, message: why))
         }
         normalizeOrder()
     }
@@ -314,6 +323,7 @@ public struct ProcessingQueue: Equatable, Sendable {
         case .deferred, .deferredNeedLocal: items[i].state = .deferred
         case .failed: items[i].state = .failed
         case .tooShort: items[i].state = .tooShort
+        case .held: items[i].state = .held
         }
         items[i].message = result.message
         items[i].finishedAt = now

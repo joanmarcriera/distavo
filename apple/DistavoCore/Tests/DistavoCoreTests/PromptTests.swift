@@ -149,4 +149,64 @@ final class PromptTests: XCTestCase {
         XCTAssertTrue(out.contains("## Facts ledger"))
         XCTAssertTrue(out.contains("## Speakers"))
     }
+
+    // MARK: the calendar in the metadata block
+
+    private func london(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 10) -> (Date, TimeZone) {
+        let tz = TimeZone(identifier: "Europe/London")!
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        return (cal.date(from: DateComponents(year: y, month: m, day: d, hour: h))!, tz)
+    }
+
+    func testDayTableCrossesTheYearAndNamesTheRecordingDay() {
+        let (date, tz) = london(2026, 12, 31)
+        let lines = Prompt.dayTable(date, timeZone: tz).components(separatedBy: "\n").filter { $0.hasPrefix("  - ") }
+        XCTAssertEqual(lines.count, 8)
+        XCTAssertEqual(lines[0], "  - today, the recording day: Thursday 31 December 2026 (2026-12-31)")
+        XCTAssertEqual(lines[1], "  - tomorrow: Friday 1 January 2027 (2027-01-01)")
+        XCTAssertEqual(lines[4], "  - Monday 4 January 2027 (2027-01-04)")
+        XCTAssertEqual(lines[7], "  - Thursday 7 January 2027 (2027-01-07)")
+    }
+
+    /// Late on the evening before the clocks change, adding 24-hour days would repeat or skip a date.
+    func testDayTableSurvivesTheClockChange() {
+        let (date, tz) = london(2026, 10, 24, 23)
+        let out = Prompt.dayTable(date, timeZone: tz)
+        XCTAssertTrue(out.contains("tomorrow: Sunday 25 October 2026 (2026-10-25)"))
+        XCTAssertTrue(out.contains("  - Monday 26 October 2026 (2026-10-26)"))
+    }
+
+    func testDayTableOnlyWhenAskedForInFactsFirstWithADate() {
+        XCTAssertEqual(Prompt.dayTable(nil), "")
+        let (date, _) = london(2026, 12, 31)
+        func has(_ style: Prompt.Style, _ d: Date?, _ on: Bool) -> Bool {
+            Prompt.build(transcript: "t", noteOwner: "M", userSpeaker: "u", style: style, meetingDate: d, spokenDays: on)
+                .contains("Look every spoken day up here")
+        }
+        XCTAssertTrue(has(.factsFirst, date, true))
+        XCTAssertFalse(has(.factsFirst, date, false))
+        XCTAssertFalse(has(.factsFirst, nil, true))
+        XCTAssertFalse(has(.classic, date, true))
+    }
+
+    /// The names follow the meeting, not the note: a Dutch meeting with an English note still says "maandag".
+    func testDayTableNamesTheDaysInTheSpokenLanguage() {
+        let (date, _) = london(2026, 12, 31, 12)
+        func build(_ text: String, _ note: String?) -> String {
+            Prompt.build(transcript: "[SPEAKER_00]\n" + text, noteOwner: "M", userSpeaker: "u", style: .factsFirst,
+                         meetingDate: date, noteLanguage: note, spokenDays: true)
+        }
+        let dutch = build("Mooi, ik informeer de klanten op maandag. En wie heeft de sleutel? Dat weet ik nog niet.", nil)
+        XCTAssertTrue(dutch.contains("  - maandag = Monday 4 January 2027 (2027-01-04)"))
+        let english = build("Good, I will tell the customers on Monday. Who has the key? I do not know yet.", nil)
+        XCTAssertTrue(english.contains("  - Monday 4 January 2027 (2027-01-04)"))
+        XCTAssertFalse(english.contains(" = Monday"))
+    }
+
+    func testSummaryContextPassesTheCalendarSwitch() {
+        var context = NoteContext(noteOwner: "M", userSpeaker: "u", meetingDate: london(2026, 12, 31).0, promptStyle: .factsFirst)
+        XCTAssertFalse(context.prompt(transcript: "t").contains("Look every spoken day up here"))
+        context.spokenDays = true
+        XCTAssertTrue(context.prompt(transcript: "t").contains("Look every spoken day up here"))
+    }
 }

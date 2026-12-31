@@ -264,7 +264,10 @@ extension Pipeline {
         context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase,
                                                        segments: TranscriptSegments.load(workDir: workDir, base: base)?.segments ?? [])
         context.pinOwnerName = cfg.summarise.nameCheck
-        if case .ollama = target { context.verifySteps = cfg.summarise.verifySteps }   // D059
+        if case .ollama = target {
+            context.verifySteps = cfg.summarise.verifySteps   // D059
+            context.spokenDays = cfg.summarise.resolveRelativeDates
+        }
         // #4013: recompute the "stops mid-conversation" flag as processOne does. It needs the
         // source audio length; without the source (moved, compacted away) nothing is judged.
         if let source = sourcePath, FileManager.default.fileExists(atPath: source.path),

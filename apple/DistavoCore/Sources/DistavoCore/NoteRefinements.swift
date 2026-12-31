@@ -3,7 +3,7 @@
 //
 // Each pass is behind its own config key; with every key off (any config predating them) the text comes
 // back byte-identical and no footer note is added.
-//  - `summarise.resolve_relative_dates` -> `RelativeDates` (D083)
+//  - `summarise.resolve_relative_dates` -> `SpokenDue` for the due day of a task, then `RelativeDates` (D083)
 //  - `summarise.verify_steps` -> `StepVerifier` (D059), read from `context.verifySteps`, which the pipeline
 //    sets only for an Ollama target (the only prompt that asks for the quotes)
 
@@ -26,6 +26,9 @@ public enum NoteRefinements {
             if let note = StepVerifier.footerNote(checked) { notes.append(note) }
         }
         if config.summarise.resolveRelativeDates, let date = context.meetingDate {
+            // The task's due day first: once it is a date, `RelativeDates` leaves the line alone.
+            text = SpokenDue.resolve(note: text, recordingDate: date, timeZone: timeZone,
+                                     languages: [Prompt.spokenLanguage(transcript), context.noteLanguage].compactMap { $0 })
             text = RelativeDates.resolve(note: text, recordingDate: date, timeZone: timeZone)
         }
         return Result(text: text, notes: notes)

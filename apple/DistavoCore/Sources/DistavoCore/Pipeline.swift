@@ -98,6 +98,9 @@ public struct ProcessResult: Equatable {
     /// Set on a `.deferred` result when a server has kept the recording waiting for three attempts: the one
     /// notification text for it (`DeferralPolicy`). nil on every other result.
     public var deferralNotice: String?
+    /// Set on `.deferredNeedLocal` when the chosen on-device model can never run on this Mac: the note waits for another
+    /// choice in Settings, and `message` says why.
+    public var needsAnotherSummariser = false
 
     public init(status: ProcessStatus, base: String, message: String,
                 notePath: URL? = nil, transcriptPath: URL? = nil,
@@ -371,8 +374,8 @@ public enum Pipeline {
     /// never retried for a condition that fixed itself.
     ///
     /// A reason that can never resolve on this Mac (unsupported OS, ineligible
-    /// hardware) still fails, so the user is told to switch back to Ollama
-    /// instead of the recording sitting deferred indefinitely.
+    /// hardware) is told apart, so that the user is told to choose another
+    /// summariser; a first note then waits with its transcript saved.
     ///
     /// `summarise.embeddedEnabled` gates the embedded backend as a kill switch:
     /// when it is false, a config asking for "embedded" falls through to the
@@ -461,6 +464,7 @@ public enum Pipeline {
 
         let target: SummariseTarget
         var summariserAway: String?   // transcribe now, write the note when the summariser is back
+        var needsAnotherSummariser = false
         if let override = variant?.summariseOverride {
             // A forced re-summarise (retryTranscribeBigger passes no override;
             // retrySummariseBigger does) bypasses reachability/deferral: the
@@ -483,10 +487,15 @@ public enum Pipeline {
                 summariserAway = why
                 target = .ollama(url: "", model: "")   // never used: the run ends with the transcript saved
             case .unavailable(let why):
-                // Permanent on this Mac — record it so the user sees a note-less
-                // recording explained, instead of it being retried every scan.
-                state.markFailed(base, why)
-                return ProcessResult(status: .failed, base: base, message: why)
+                guard variant == nil, isFirstNote else {
+                    // Permanent on this Mac: no scan helps a variant, so its reason is recorded.
+                    state.markFailed(base, why)
+                    return ProcessResult(status: .failed, base: base, message: why)
+                }
+                // The transcript needs no summariser, and the note follows as soon as another one is chosen.
+                summariserAway = why
+                needsAnotherSummariser = true
+                target = .ollama(url: "", model: "")   // never used: the run ends with the transcript saved
             }
         }
 
@@ -561,8 +570,10 @@ public enum Pipeline {
         if let summariserAway, saved != nil {
             state.clearProcessing(base)
             state.markDeferred(base, retryAfter: summariserRecheckSeconds, countsAsAttempt: false)
-            return ProcessResult(status: .deferredNeedLocal, base: base, message: summariserAway,
-                                 transcriptPath: cachedTranscriptURL(workDir: workDir, base: base))
+            var away = ProcessResult(status: .deferredNeedLocal, base: base, message: summariserAway,
+                                     transcriptPath: cachedTranscriptURL(workDir: workDir, base: base))
+            away.needsAnotherSummariser = needsAnotherSummariser
+            return away
         }
 
         do {
@@ -933,6 +944,7 @@ public enum Pipeline {
                                          transcriptPath: transcriptPath,
                                          detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
                 away.dayModeCheck = dayModeCheck
+                away.needsAnotherSummariser = needsAnotherSummariser
                 return away
             }
             deps.onPhase?(.summarising)

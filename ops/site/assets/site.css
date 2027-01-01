@@ -882,3 +882,34 @@ h1 {
   border-radius: 8px;
   font: 14px/1.5 ui-monospace, Menlo, monospace;
 }
+
+.signup label {
+  display: block;
+  margin: 16px 0 6px;
+  font-weight: 700;
+}
+
+.signup input[type="email"] {
+  width: 100%;
+  max-width: 420px;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #6b7280;
+  border-radius: 8px;
+  font: inherit;
+  background: #fff;
+  color: #161a20;
+}
+
+.signup button {
+  margin-top: 14px;
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.signup .trap {
+  position: absolute;
+  left: -9999px;
+}

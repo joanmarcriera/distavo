@@ -93,8 +93,10 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Opt-in on-device summaries toggle is offered (macOS 26+ with Apple
-    /// Intelligence ready) — or already on, so it can always be switched off.
+    /// Intelligence ready, or a Mac that can run the downloaded model) — or
+    /// already on, so it can always be switched off.
     var offersOnDeviceSummaryToggle: Bool {
+        if draft.summarise.embeddedEnabled || controller.downloadableNoteModel != nil { return true }
         if #available(macOS 26, *) {
             return EmbeddedSummariser.unavailableReason() == nil || draft.summarise.embeddedEnabled
         }

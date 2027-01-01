@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import DistavoCore
 
 /// Security-scoped folder access for the sandboxed Mac App Store edition. Under
 /// the sandbox, `~/Documents` maps to the app container, so the user must grant
@@ -47,6 +48,11 @@ enum SandboxFolders {
     /// Resolve (and, first time, request) access to the recordings + notes folders.
     @MainActor
     static func ensureAccess() -> (recordings: URL?, notes: URL?) {
+        // An unsandboxed test copy takes its folders from the config in the test home; nobody is there to choose them.
+        // Only a DEBUG build of DistavoCore honours a test home (`Config.homeDir`), so a Release build always asks.
+        if Config.homeDir.standardizedFileURL.path != FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path {
+            return (nil, nil)
+        }
         var recordings = resolve(recordingsKey)
         if recordings == nil, let picked = prompt("Choose a folder for your recordings. Distavo saves them there, and turns any recording you put there into a note.") {
             store(picked, key: recordingsKey)

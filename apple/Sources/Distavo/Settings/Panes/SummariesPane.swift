@@ -10,9 +10,9 @@ struct SummariesPane: View {
     var body: some View {
         Section(model.summariesSectionTitle) {
             if model.offersOnDeviceSummaryToggle {
-                Toggle("Offer on-device summaries (Apple Intelligence, preview)",
+                Toggle("Offer on-device summaries (preview)",
                        isOn: $model.draft.summarise.embeddedEnabled)
-                    .withHelp("Adds an ‘On this Mac (Apple Intelligence)’ backend below. It needs no server, but Apple’s on-device model has a small context window, so long meetings are summarised in parts and the notes are less detailed than a capable Ollama model’s. Off by default in this version; switch it on to try it.")
+                    .withHelp("Adds a ‘Built-in (this Mac)’ backend below. It needs no server. Where this Mac can run it, you can choose Gemma 4, which is downloaded once. Apple Intelligence needs macOS 26 and has a small context window, so long meetings are summarised in parts and the notes are less detailed. Off by default; switch it on to try it.")
             }
             Picker("Backend", selection: $model.draft.summarise.backend) {
                 Text("Server (GPU)").tag("server")

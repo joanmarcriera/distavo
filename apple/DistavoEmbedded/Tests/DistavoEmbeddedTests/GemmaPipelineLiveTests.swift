@@ -175,7 +175,7 @@ final class GemmaPipelineLiveTests: XCTestCase {
         }
         try await Task.sleep(nanoseconds: 1_000_000_000)
         XCTAssertEqual(rig.fetches.value, fetchesAfterInstall, "a scan must not re-download a removed model")
-        XCTAssertEqual(rig.transcribes.value, 0)
+        XCTAssertEqual(rig.transcribes.value, 1, "two scans, one transcription")
         // The explicit Download button is what brings it back.
         try await install(rig)
         XCTAssertEqual(rig.fetches.value, 2 * fetchesAfterInstall)

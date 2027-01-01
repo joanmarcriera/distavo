@@ -15,8 +15,7 @@ final class GemmaPipelineRouteTests: XCTestCase {
     }
 
     /// Not downloaded and the user never pressed Download: the recording defers
-    /// (never fails), nothing is fetched, transcription is not run (readiness is
-    /// checked first), and no `.failed` marker is left behind.
+    /// (never fails), nothing is fetched, the transcript is saved, and no `.failed` marker is left behind.
     func testNotDownloadedWithoutOptInDefersAndStartsNoDownload() async throws {
         let rig = try GemmaRig(weights: nil, optedIn: false)
         let rec = try rig.addRecording(named: "Meeting 2026-07-07 14.59.07.wav")
@@ -26,7 +25,7 @@ final class GemmaPipelineRouteTests: XCTestCase {
         XCTAssertTrue(result.message.contains("Download now"), "message must point at Settings: \(result.message)")
         try await Task.sleep(nanoseconds: 500_000_000)     // a wrongly-started task would have fetched by now
         XCTAssertEqual(rig.fetches.value, 0, "no download may start without the user's opt-in")
-        XCTAssertEqual(rig.transcribes.value, 0, "readiness is decided before transcription")
+        XCTAssertEqual(rig.transcribes.value, 1, "the transcript does not wait for the model")
         XCTAssertFalse(try rig.state().isFailed(result.base), "a deferral must not leave a .failed marker")
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.models.path), "nothing may be created under the models folder")
         let status = await rig.manager.status(GemmaRig.model)
@@ -49,7 +48,7 @@ final class GemmaPipelineRouteTests: XCTestCase {
         }
         try await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertEqual(rig.fetches.value, 0)
-        XCTAssertEqual(rig.transcribes.value, 0)
+        XCTAssertEqual(rig.transcribes.value, 1, "two scans, one transcription")
         let status = await rig.manager.status(GemmaRig.model)
         XCTAssertEqual(status, .removed)
     }
@@ -74,7 +73,7 @@ final class GemmaPipelineRouteTests: XCTestCase {
         XCTAssertTrue(result.message.contains("could not be downloaded intact"), result.message)
         XCTAssertTrue(result.message.contains("Apple Intelligence or Ollama"), "must tell the user what to do: \(result.message)")
         XCTAssertTrue(try rig.state().isFailed(result.base))
-        XCTAssertEqual(rig.transcribes.value, 0)
+        XCTAssertEqual(rig.transcribes.value, 1, "three scans, one transcription")
         XCTAssertFalse(SummaryModelStore.isVerified(GemmaRig.model, root: rig.models))
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: SummaryModelStore.stagingDirectory(for: GemmaRig.model, root: rig.models).path), "staging is cleaned up")

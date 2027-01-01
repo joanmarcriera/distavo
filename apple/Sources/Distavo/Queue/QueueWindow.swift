@@ -53,6 +53,7 @@ struct QueueView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
+            if controller.offersOnDeviceNotes { onDeviceNotesOffer }
             if items.isEmpty {
                 emptyState
             } else {
@@ -76,6 +77,21 @@ struct QueueView: View {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
+    }
+
+    /// A transcript waits, Ollama cannot be reached, and this Mac could write the note itself.
+    private var onDeviceNotesOffer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Write the notes on this Mac?").font(.headline)
+            Text(OnDeviceNotesOffer.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
+                Button("No Thanks") { controller.declineOnDeviceNotes() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
     }
 
     private var toolbar: some View {
@@ -192,7 +208,15 @@ private struct QueueRow: View {
         }
     }
 
+    /// Transcribed, and the note is not written yet: the transcript can be read meanwhile.
+    private var hasWaitingTranscript: Bool {
+        controller.transcriptsWaiting.contains(item.base) && (item.state == .deferred || item.state == .waiting || item.state == .held)
+    }
+
     @ViewBuilder private var inlineAction: some View {
+        if hasWaitingTranscript {
+            Button("Open Transcript") { controller.showTranscriptViewer(base: item.base) }.controlSize(.small)
+        }
         if canRetry {
             Button("Retry") { controller.retryQueueItem(item.base) }.controlSize(.small)
         } else if item.state == .waiting, let note = regenerateTarget {
@@ -249,7 +273,7 @@ private struct QueueRow: View {
         case .transcribing: return "Transcribing"
         case .summarising: return "Summarising"
         case .done: return "Done"
-        case .deferred: return "Waiting to retry"
+        case .deferred: return hasWaitingTranscript ? "Transcribed, note waiting" : "Waiting to retry"
         case .failed: return "Failed"
         case .tooShort: return "Too short"
         case .held: return "Transcribed, note waiting"

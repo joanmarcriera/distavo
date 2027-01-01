@@ -110,6 +110,8 @@ final class WatcherController: ObservableObject {
     /// "Day Board…" in the menu: follows `cockpit.day_board`.
     @Published var dayBoardAvailable = false
     #endif
+    /// Transcribed recordings whose note waits for a summariser (Ollama or an on-device model), not for the unlock.
+    @Published var transcriptsWaiting: [String] = []
     #if UNLOCK_ENABLED
     /// The one-time unlock (WatcherController+Unlock.swift, docs/unlock-design.md); App Store edition only.
     let unlock = WatcherController.makeUnlockCenter()
@@ -418,6 +420,7 @@ final class WatcherController: ObservableObject {
         #if UNLOCK_ENABLED
         notesWaiting = noteHoldReason == nil ? [] : store()?.heldBases() ?? []
         #endif
+        transcriptsWaiting = noteHoldReason == nil ? store().map { Pipeline.waitingTranscripts(config: config, store: $0) } ?? [] : []
     }
 
     /// Menu "Retry": release every unreadable recording and rescan (Vikunja #5404).
@@ -623,6 +626,7 @@ final class WatcherController: ObservableObject {
             recordingsDir: Config.resolvePath(cfg.recordingsDir), state: store, skippingHeld: noteHoldReason != nil)
         if pending.isEmpty {
             if !isPaused { status = "Idle" }
+            refreshFailedRecordings()
             refreshActivity()
             await removeWorkWavsAfterPass()   // off unless `storage.remove_work_wavs`; the lock is held
             return
@@ -739,13 +743,17 @@ final class WatcherController: ObservableObject {
             #endif
 
         case .deferredNeedLocal:
-            status = "Needs local Ollama"
+            let transcribed = result.transcriptPath != nil
+            status = transcribed ? "Transcribed, note waiting: \(result.base)" : "Waiting for a summary model: \(result.base)"
             if !deferredBases.contains(result.base) {
                 deferredBases.insert(result.base)
-                log("Deferred — server Ollama offline: \(result.base)")
-                notifier.notify(title: "Server Ollama offline",
-                                body: "Enable ‘Use local Ollama’ to process \(result.base).")
+                log((transcribed ? "Transcribed, the note is waiting" : "Deferred") + " — \(result.message): \(result.base)")
+                notifier.notify(title: transcribed ? "Transcribed. The note is waiting" : "The note is waiting",
+                                body: (transcribed ? "The transcript of \(result.base) is saved. " : "\(result.base): ")
+                                    + "Distavo writes the note when it can reach Ollama or the model chosen in "
+                                    + "Settings > Summaries." + (transcribed ? onDeviceNotesHint : ""))
             }
+            refreshFailedRecordings()   // the menu line and "Open Transcript", also in the middle of a long pass
         case .deferred:
             status = "Waiting to retry: \(result.base)"
             log("Deferred — \(result.message): \(result.base)")
@@ -753,6 +761,7 @@ final class WatcherController: ObservableObject {
             if let notice = result.deferralNotice {
                 notifier.notify(title: "Recording is still waiting", body: "\(result.base): \(notice)")
             }
+            refreshFailedRecordings()
         case .failed:
             status = "Failed: \(result.base)"
             lastError = "\(result.base): \(result.message)"

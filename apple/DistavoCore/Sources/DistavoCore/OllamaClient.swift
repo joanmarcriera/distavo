@@ -81,6 +81,13 @@ public struct OllamaClient {
             throw ServerFailure.transportError(error, service: "Ollama", url: url,
                                                   elapsed: Date().timeIntervalSince(began)) { OllamaError($0) }
         }
+        // Ollama is there and the model is not (not pulled yet, or still downloading): that passes, so it is no verdict.
+        if (response as? HTTPURLResponse)?.statusCode == 404,
+           let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String,
+           why.contains("model"), why.contains("not found") {
+            throw RetryableDependencyError("Ollama does not have the model \(model) yet. In Terminal: ollama pull \(model)",
+                                           server: "Ollama")
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ServerFailure.statusError(code: (response as? HTTPURLResponse)?.statusCode ?? -1,
                                             service: "Ollama") { OllamaError($0) }

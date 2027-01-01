@@ -446,8 +446,10 @@ public enum DistavoState {
         /// Record that `base` must not be retried before `now() + retryAfter`,
         /// bumping the stored attempt count by one (read via `deferredAttempt`
         /// beforehand to size `retryAfter` itself).
-        public func markDeferred(_ base: String, retryAfter: TimeInterval, now: () -> Date = Date.init) {
-            let attempt = deferredAttempt(base) + 1
+        /// `countsAsAttempt` false: a dependency that was not even asked (no summariser there) uses up no retry.
+        public func markDeferred(_ base: String, retryAfter: TimeInterval, countsAsAttempt: Bool = true,
+                                 now: () -> Date = Date.init) {
+            let attempt = deferredAttempt(base) + (countsAsAttempt ? 1 : 0)
             let notBefore = now().addingTimeInterval(retryAfter)
             write("\(DistavoState.deferredFormatter.string(from: notBefore)) \(attempt)\n", marker(base, "deferred"))
         }
@@ -462,6 +464,9 @@ public enum DistavoState {
         }
 
         public func clearDeferred(_ base: String) { remove(marker(base, "deferred")) }
+
+        /// Recordings that are tried again later, sorted.
+        public func deferredBases() -> [String] { markers(suffix: "deferred").map(\.base) }
 
         /// Every recording currently sitting on a `.failed` marker, with the
         /// error that was recorded, sorted by base name.

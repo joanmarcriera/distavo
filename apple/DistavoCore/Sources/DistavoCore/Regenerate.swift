@@ -429,6 +429,7 @@ extension Pipeline {
             rememberTitle(noteMeta, config: cfg, workDir: workDir, base: base, calendar: calendarMatch)   // #2954, #2946
             state.markDone(base)
             if isFirstNote { await deps.noteGate?.noteWritten(base) }
+            WaitingTranscript.remove(workDir: workDir, base: base)
             // The template this note now has, in the log and in the record (read-modify-write: the language stays).
             if !base.contains("@") {
                 TranscriptMeta.storeTemplate(TemplateRecord(resolvedTemplate), workDir: workDir, base: base, onlyIfPresent: true)

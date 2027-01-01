@@ -699,6 +699,7 @@ public struct Config: Codable, Equatable {
         cfg.notes.linkDuplicateCalls = true
         // ...and see the note's warnings under its title, not only in the footer (D082).
         cfg.notes.warningsOnTop = true
+        cfg.notes.factsAtEnd = true   // the note opens with its summary
         // Fresh installs let the recorder try other microphones when the first is silent (#4039).
         cfg.recording.micAutoSwitch = true
         // ...and stop a forgotten recording (kept) after three unanswered silence notices (D027).

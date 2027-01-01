@@ -36,6 +36,10 @@ struct GeneralPane: View {
                 }
         }
 
+        #if UNLOCK_ENABLED
+        UnlockSection(controller: model.controller, unlock: model.controller.unlock)   // docs/unlock-design.md
+        #endif
+
         WorkWavSection(model: model)   // the copies made for transcription: size, remove after a day, free now
 
         SettingsFileSection(model: model)   // export, import, restore an earlier version, restore defaults

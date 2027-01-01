@@ -53,6 +53,14 @@ for lang, rel in pages.items():
             pass
         elif not resolve(url, d):
             errors.append("%s: unresolved %s" % (rel, url))
+# Pages without hreflang that still get the link and third-party-load checks.
+for rel in ["ollama-meeting-notes/index.html", "private-ai-mac/index.html"]:
+    p = P(); p.feed(open(os.path.join(root, rel), encoding="utf-8").read()); p.close()
+    for tag, url, loads in p.refs:
+        if re.match(r"^(https?:)?//", url):
+            if loads: errors.append("%s: third-party load %s" % (rel, url))
+        elif not re.match(r"^(mailto:|tel:|#)", url) and not resolve(url, os.path.dirname(rel)):
+            errors.append("%s: unresolved %s" % (rel, url))
 want = {*pages, "x-default"}
 for lang, a in alts.items():
     if set(a) != want: errors.append("%s: hreflang set %s" % (lang, sorted(a)))

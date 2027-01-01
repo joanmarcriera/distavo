@@ -3,7 +3,7 @@
 
 Automates the App Store Connect steps that used to be manual clicks:
 wait for build processing, set export compliance, create/reuse the
-version record (release type: after approval), set "What's New", attach
+version record (release type: after approval, or --release MANUAL), set "What's New", attach
 the build, and submit for review via the Review Submissions API.
 
 Auth: App Store Connect API key (the same one release-appstore.yml uses).
@@ -252,7 +252,8 @@ def version_state(version: dict) -> str:
     return attrs.get("appVersionState") or attrs.get("appStoreState") or "UNKNOWN"
 
 
-def ensure_version(client: AscClient, app_id: str, marketing: str) -> tuple[str | None, bool]:
+def ensure_version(client: AscClient, app_id: str, marketing: str,
+                   release_type: str = "AFTER_APPROVAL") -> tuple[str | None, bool]:
     """Returns (version id, is_first_appstore_version)."""
     all_versions = client.get(
         f"/v1/apps/{app_id}/appStoreVersions",
@@ -277,12 +278,12 @@ def ensure_version(client: AscClient, app_id: str, marketing: str) -> tuple[str 
                 "released; bump the version or resolve it in App Store Connect."
             )
         print(f"Reusing version record {marketing} (state {state})")
-        if version["attributes"].get("releaseType") != "AFTER_APPROVAL":
+        if version["attributes"].get("releaseType") != release_type:
             client.mutate(
                 "PATCH", f"/v1/appStoreVersions/{version['id']}",
                 {"data": {"type": "appStoreVersions", "id": version["id"],
-                          "attributes": {"releaseType": "AFTER_APPROVAL"}}},
-                "set releaseType=AFTER_APPROVAL",
+                          "attributes": {"releaseType": release_type}}},
+                f"set releaseType={release_type}",
             )
         return version["id"], is_first
 
@@ -298,7 +299,7 @@ def ensure_version(client: AscClient, app_id: str, marketing: str) -> tuple[str 
             "PATCH", f"/v1/appStoreVersions/{version['id']}",
             {"data": {"type": "appStoreVersions", "id": version["id"],
                       "attributes": {"versionString": marketing,
-                                     "releaseType": "AFTER_APPROVAL"}}},
+                                     "releaseType": release_type}}},
             f"rename editable version record {old} -> {marketing} "
             "(keeps its listing metadata)",
         )
@@ -309,7 +310,7 @@ def ensure_version(client: AscClient, app_id: str, marketing: str) -> tuple[str 
         {"data": {
             "type": "appStoreVersions",
             "attributes": {"platform": PLATFORM, "versionString": marketing,
-                           "releaseType": "AFTER_APPROVAL"},
+                           "releaseType": release_type},
             "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
         }},
         f"create App Store version record {marketing}",
@@ -430,6 +431,8 @@ def main() -> int:
                         help="GETs only; print every mutation instead of performing it")
     parser.add_argument("--until", choices=PHASES, default="submit",
                         help="stop after this phase (default: submit)")
+    parser.add_argument("--release", choices=["AFTER_APPROVAL", "MANUAL"], default="AFTER_APPROVAL",
+                        help="MANUAL: an approved version waits for a click in App Store Connect")
     parser.add_argument("--whats-new-dir", type=Path, default=DEFAULT_WHATS_NEW_DIR)
     parser.add_argument("--timeout-minutes", type=int, default=45,
                         help="how long to wait for Apple to process the build")
@@ -457,7 +460,7 @@ def main() -> int:
         print("Stopped after: compliance")
         return 0
 
-    version_id, is_first = ensure_version(client, app_id, args.version)
+    version_id, is_first = ensure_version(client, app_id, args.version, args.release)
     set_whats_new(client, version_id, notes, is_first)
     if stop_after < PHASES.index("attach"):
         print("Stopped after: version")

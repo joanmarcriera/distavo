@@ -1,7 +1,2 @@
-• Live assist: find a word in everything said so far, scroll up without losing your place, copy the call or the last minutes, and choose how far back a catch-up goes.
-• Settings, General, Transcription copies: see how much disk space the copies made for transcription take and remove the ones no longer needed. Recordings and notes are never touched.
-• Notes without a title show a short readable name in the Notes window.
-• Two copies of Distavo on one Mac can no longer take each other's unfinished recording.
-• Notifications never show what was said in a meeting.
-• Tour steps for the new features, in What's New in the Help menu.
-• A recording whose conversion was interrupted by a quit is converted again instead of being set aside as too short.
+• Due dates are worked out more reliably: "Friday afternoon", "by the end of the month" and the like get the right day, in the language of the meeting.
+• Settings, General shows that your copy has everything included. If you bought Distavo, nothing changes for you.

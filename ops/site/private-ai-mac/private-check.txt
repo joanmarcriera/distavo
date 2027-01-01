@@ -1,0 +1,107 @@
+#!/bin/bash
+#
+# private-check.sh - see whether the local AI on this Mac is really private.
+#
+# Usage:   ./private-check.sh [seconds]      (default: watch for 60 seconds)
+#          While it watches, ask your local AI a few questions.
+#
+# What it checks, without admin rights and without changing anything:
+#   1. Who can reach the AI server: only this Mac, or the whole network?
+#   2. Is Ollama allowed to use cloud models?
+#   3. Which outside addresses do the AI apps connect to while you chat?
+#
+# Limits: it samples about twice a second, so a very short connection can be
+# missed. Name look-ups (DNS) are made by macOS itself and are not listed.
+# It shows WHERE an app connected, never WHAT it sent.
+#
+# Exit code: 0 = nothing found, 1 = something to look at, 2 = wrong use,
+#            3 = no AI app was running, so nothing was checked.
+
+set -u
+export LC_ALL=C
+
+SECONDS_TO_WATCH="${1:-60}"
+case "$SECONDS_TO_WATCH" in
+  ''|*[!0-9]*) echo "Usage: $0 [seconds]" >&2; exit 2 ;;
+esac
+
+# Process names to watch (lsof matches the start of the name).
+APPS=(-c ollama -c Ollama -c llama-server -c "LM Studio" -c lms -c llmster)
+findings=0
+
+# Print the raw socket list (lsof "field" format) of every AI process.
+raw_sockets() {
+  lsof -nP -w -a -i "${APPS[@]}" -FpcnT 2>/dev/null
+  # LM Studio also runs helpers under a general name ("node"): find them by folder.
+  local pids
+  pids=$(pgrep -f '/[.]lmstudio/' | paste -sd, -)
+  [ -n "$pids" ] && lsof -nP -w -a -i -p "$pids" -FpcnT 2>/dev/null
+}
+
+# List every network socket of the AI apps as: name<TAB>pid<TAB>address<TAB>state
+sockets() {
+  raw_sockets | awk '
+    function flush() { if (addr != "") print name "\t" pid "\t" addr "\t" state
+                       addr = ""; state = "" }
+    /^p/   { flush(); pid  = substr($0, 2) }
+    /^c/   { name = substr($0, 2) }
+    /^f/   { flush() }
+    /^n/   { addr = substr($0, 2) }
+    /^TST/ { state = substr($0, 5) }
+    END    { flush() }'
+}
+
+echo "1. Who can reach the AI server?"
+listeners=$(sockets | awk -F'\t' '$4 == "LISTEN" { print $1 "\t" $3 }' | sort -u)
+if [ -z "$listeners" ]; then
+  echo "   No AI server found. Start Ollama or LM Studio, then run this again."
+  exit 3
+fi
+while IFS=$'\t' read -r name addr; do
+  case "$addr" in
+    127.*|"[::1]"*) echo "   OK      $name listens on $addr (this Mac only)" ;;
+    *) echo "   LOOK    $name listens on $addr (other devices may reach it)"
+       findings=1 ;;
+  esac
+done <<< "$listeners"
+
+echo
+echo "2. Is Ollama allowed to use cloud models?"
+config="$HOME/.ollama/server.json"
+if [ ! -d "$HOME/.ollama" ]; then
+  echo "   -       Ollama is not installed for this user"
+elif grep -Eq '"disable_ollama_cloud"[[:space:]]*:[[:space:]]*true' "$config" 2>/dev/null; then
+  echo "   OK      cloud is switched off in $config"
+elif [ "$(launchctl getenv OLLAMA_NO_CLOUD 2>/dev/null)" = "1" ]; then
+  echo "   OK      cloud is switched off by OLLAMA_NO_CLOUD"
+else
+  echo "   LOOK    cloud is not switched off"
+  findings=1
+fi
+
+echo
+echo "3. Watching for $SECONDS_TO_WATCH seconds. Ask your AI something now."
+end=$((SECONDS + SECONDS_TO_WATCH))
+outside=$(
+  while [ "$SECONDS" -lt "$end" ]; do
+    # Keep only open connections ("->") whose far end is not this Mac.
+    sockets | awk -F'\t' '
+      index($3, "->") {
+        split($3, ends, "->")
+        if (ends[2] !~ /^(127\.|\[::1\])/) print $1 "\t" ends[2]
+      }'
+    sleep 0.4
+  done | sort | uniq -c
+)
+if [ -z "$outside" ]; then
+  echo "   OK      no outside connection seen"
+else
+  echo "   LOOK    outside connections (times seen, app, address):"
+  echo "$outside" | sed 's/^/           /'
+  findings=1
+fi
+
+echo
+if [ "$findings" -eq 0 ]; then echo "Result: nothing to look at."
+else echo "Result: see the lines marked LOOK."; fi
+exit "$findings"

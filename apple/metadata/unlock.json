@@ -1,0 +1,54 @@
+{
+  "productId": "uk.co.riera.distavo.unlock",
+  "type": "NON_CONSUMABLE",
+  "referenceName": "Distavo Unlock",
+  "priceUSD": "29.00",
+  "familySharable": false,
+  "reviewNote": "One payment removes the limit on written notes. Recording and transcription are free without limit, and so are the first 10 notes. To see it: Settings > General > \"Distavo unlock\". It shows the price, Unlock and Restore Purchases. After 10 notes a new recording is still transcribed and its transcript can be opened; its note is written after the purchase. People who bought the app before it became a free download have everything and never see the limit. In the review sandbox the app cannot tell earlier buyers apart, so it always behaves as for a new customer.",
+  "localizations": {
+    "en-GB": {
+      "name": "Distavo Unlock",
+      "description": "Unlimited notes. One payment."
+    },
+    "en-US": {
+      "name": "Distavo Unlock",
+      "description": "Unlimited notes. One payment."
+    },
+    "en-CA": {
+      "name": "Distavo Unlock",
+      "description": "Unlimited notes. One payment."
+    },
+    "en-AU": {
+      "name": "Distavo Unlock",
+      "description": "Unlimited notes. One payment."
+    },
+    "ca": {
+      "name": "Distavo complet",
+      "description": "Notes sense límit. Un sol pagament."
+    },
+    "es-ES": {
+      "name": "Distavo completo",
+      "description": "Notas sin límite. Un solo pago."
+    },
+    "de-DE": {
+      "name": "Distavo Vollversion",
+      "description": "Unbegrenzt Notizen. Einmal zahlen."
+    },
+    "fr-FR": {
+      "name": "Distavo complet",
+      "description": "Notes illimitées. Un seul paiement."
+    },
+    "fr-CA": {
+      "name": "Distavo complet",
+      "description": "Notes illimitées. Un seul paiement."
+    },
+    "nl-NL": {
+      "name": "Distavo volledig",
+      "description": "Onbeperkt notities. Eenmalig betalen."
+    },
+    "da": {
+      "name": "Distavo fuld version",
+      "description": "Ubegrænset antal noter. Én betaling."
+    }
+  }
+}

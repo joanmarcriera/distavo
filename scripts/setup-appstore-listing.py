@@ -9,7 +9,9 @@ pricing, the App Review contact, and desktop screenshots.
 NOT automatable (App Store Connect UI only): publishing the App Privacy
 "data usages" answers.
 
-Listing text lives in apple/metadata/listing.json (public-safe).
+Listing text lives in apple/metadata/listing.json (public-safe). Other languages:
+apple/metadata/listings/<App Store locale>.json holds only what differs (name,
+subtitle, description...); a language the version does not have yet is created.
 Review contact comes from env so personal data stays out of the repo:
   ASC_CONTACT_FIRST_NAME, ASC_CONTACT_LAST_NAME,
   ASC_CONTACT_PHONE, ASC_CONTACT_EMAIL
@@ -54,6 +56,15 @@ BUNDLE_ID = _submit.BUNDLE_ID
 PLATFORM = _submit.PLATFORM
 REUSABLE_VERSION_STATES = _submit.REUSABLE_VERSION_STATES
 version_state = _submit.version_state
+
+DEFAULT_LANGUAGES = ROOT / "apple" / "metadata" / "listings"
+LIMITS = {"name": 30, "subtitle": 30, "promotionalText": 170, "keywords": 100, "description": 4000}
+LIVE_INFO_STATES = {"READY_FOR_DISTRIBUTION", "READY_FOR_SALE", "REPLACED_WITH_NEW_INFO"}
+
+
+def info_state(info: dict) -> str | None:
+    return info["attributes"].get("state") or info["attributes"].get("appStoreState")
+
 
 MAC_SCREENSHOT_SIZES = {(1280, 800), (1440, 900), (2560, 1600), (2880, 1800)}
 
@@ -102,7 +113,45 @@ def patch_missing(client: AscClient, kind: str, path: str, resource_id: str,
     )
 
 
-def setup_app_info(client: AscClient, app_id: str, listing: dict) -> None:
+def load_languages(listing: dict, folder: Path) -> dict[str, dict]:
+    """locale -> full listing: the shared one with that language's own texts on top."""
+    out = {}
+    for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        merged = {**listing, **json.loads(f.read_text(encoding="utf-8"))}
+        for key, limit in LIMITS.items():
+            if not 0 < len(merged.get(key, "")) <= limit:
+                raise SubmitError(f"{f.name}: {key} must have 1 to {limit} characters")
+        out[f.stem] = merged
+    return out
+
+
+def add_missing_locales(client: AscClient, kind: str, parent_kind: str, parent_id: str,
+                        existing: list[dict], wanted: dict[str, dict]) -> None:
+    """Create the localizations the parent lacks. `wanted`: locale -> attributes."""
+    have = {loc["attributes"]["locale"] for loc in existing}
+    for locale, attributes in wanted.items():
+        if locale in have:
+            continue
+        client.mutate(
+            "POST", f"/v1/{kind}",
+            {"data": {"type": kind, "attributes": {"locale": locale, **attributes},
+                      "relationships": {parent_kind.rstrip("s"): {
+                          "data": {"type": parent_kind, "id": parent_id}}}}},
+            f"add {locale} to {parent_kind}",
+        )
+
+
+def info_texts(listing: dict) -> dict:
+    texts = {"subtitle": listing["subtitle"], "privacyPolicyUrl": listing["privacyPolicyUrl"]}
+    return {"name": listing["name"], **texts} if "name" in listing else texts
+
+
+def version_texts(listing: dict) -> dict:
+    return {k: listing[k] for k in
+            ("description", "keywords", "promotionalText", "supportUrl", "marketingUrl")}
+
+
+def setup_app_info(client: AscClient, app_id: str, listing: dict, languages: dict[str, dict]) -> None:
     # Apple's "third-party content" means licensed media/characters, not
     # open-source code libraries — Distavo bundles only the latter.
     app = client.get(f"/v1/apps/{app_id}")["data"]
@@ -110,7 +159,9 @@ def setup_app_info(client: AscClient, app_id: str, listing: dict) -> None:
                   {"contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"},
                   "content rights declaration")
 
-    info = client.get(f"/v1/apps/{app_id}/appInfos")["data"][0]
+    # The live app info refuses changes; the one of the next version takes them.
+    infos = client.get(f"/v1/apps/{app_id}/appInfos")["data"]
+    info = next((i for i in infos if info_state(i) not in LIVE_INFO_STATES), infos[0])
     info_id = info["id"]
 
     cat = client.get(f"/v1/appInfos/{info_id}/primaryCategory")
@@ -126,11 +177,13 @@ def setup_app_info(client: AscClient, app_id: str, listing: dict) -> None:
     else:
         print(f"primary category: already {current_cat}")
 
-    for loc in client.get(f"/v1/appInfos/{info_id}/appInfoLocalizations")["data"]:
+    locs = client.get(f"/v1/appInfos/{info_id}/appInfoLocalizations")["data"]
+    add_missing_locales(client, "appInfoLocalizations", "appInfos", info_id, locs,
+                        {code: info_texts(texts) for code, texts in languages.items()})
+    for loc in locs:
         patch_missing(client, "appInfoLocalizations", "/v1/appInfoLocalizations",
                       loc["id"], loc["attributes"],
-                      {"subtitle": listing["subtitle"],
-                       "privacyPolicyUrl": listing["privacyPolicyUrl"]},
+                      info_texts(languages.get(loc["attributes"]["locale"], listing)),
                       f"app info ({loc['attributes']['locale']})")
 
     age = client.get(f"/v1/appInfos/{info_id}/ageRatingDeclaration")["data"]
@@ -152,7 +205,7 @@ def find_editable_version(client: AscClient, app_id: str) -> dict:
     return v
 
 
-def setup_version(client: AscClient, version: dict, listing: dict) -> str:
+def setup_version(client: AscClient, version: dict, listing: dict, languages: dict[str, dict]) -> str:
     patch_missing(client, "appStoreVersions", "/v1/appStoreVersions",
                   version["id"], version["attributes"],
                   {"copyright": listing["copyright"]}, "version copyright")
@@ -161,13 +214,13 @@ def setup_version(client: AscClient, version: dict, listing: dict) -> str:
     for loc in locs:
         patch_missing(client, "appStoreVersionLocalizations",
                       "/v1/appStoreVersionLocalizations", loc["id"], loc["attributes"],
-                      {"description": listing["description"],
-                       "keywords": listing["keywords"],
-                       "promotionalText": listing["promotionalText"],
-                       "supportUrl": listing["supportUrl"],
-                       "marketingUrl": listing["marketingUrl"]},
+                      version_texts(languages.get(loc["attributes"]["locale"], listing)),
                       f"version listing ({loc['attributes']['locale']})")
-    return locs[0]["id"] if locs else ""
+    add_missing_locales(client, "appStoreVersionLocalizations", "appStoreVersions", version["id"],
+                        locs, {code: version_texts(texts) for code, texts in languages.items()})
+    # Screenshots go to the original language; the others show the same ones.
+    first = next((loc for loc in locs if loc["attributes"]["locale"] not in languages), None)
+    return first["id"] if first else ""
 
 
 # Distavo's retail price. Set 2026-09-06, replacing the original free listing, so
@@ -342,17 +395,20 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--listing", type=Path, default=DEFAULT_LISTING)
+    parser.add_argument("--languages-dir", type=Path, default=DEFAULT_LANGUAGES)
     parser.add_argument("--screenshots-dir", type=Path, default=DEFAULT_SCREENSHOTS)
     args = parser.parse_args()
 
     listing = json.loads(args.listing.read_text(encoding="utf-8"))
+    languages = load_languages(listing, args.languages_dir)
     key_id, issuer, private_key = load_auth()
     client = AscClient(key_id, issuer, private_key, args.dry_run)
 
     app_id = _submit.resolve_app(client)
-    setup_app_info(client, app_id, listing)
+    # First: with no version open for changes this stops before touching anything.
     version = find_editable_version(client, app_id)
-    ver_loc_id = setup_version(client, version, listing)
+    setup_app_info(client, app_id, listing, languages)
+    ver_loc_id = setup_version(client, version, listing, languages)
     setup_price(client, app_id)
     setup_review_detail(client, version["id"])
     if ver_loc_id:

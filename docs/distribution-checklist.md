@@ -376,6 +376,10 @@ uploads any PNGs in `apple/metadata/screenshots/` (accepted Mac sizes: 1280×800
 2560×1600, 2880×1800) as desktop screenshots. Idempotent; `--dry-run` first. Ran for 1.4.0 on
 2026-07-02.
 
+**Other languages** (`apple/metadata/listings/ca.json`, `es-ES.json`, `de-DE.json`): they can only be added while a
+version is open for changes. Run `submit-appstore-review.py --until version`, then `setup-appstore-listing.py`, then the
+normal submission, so that the new languages also get their "What's New" text (English until each has its own file).
+
 Still manual in ASC: **App Privacy** ("data usages" — for Distavo: Data Not Collected; no public
 API) and capturing the screenshots themselves. A menu-bar app still needs representative
 screenshots (show the menu/popover and any settings window). The 1024×1024 icon comes from the

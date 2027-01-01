@@ -205,7 +205,8 @@ jobs:
           echo "Installed provisioning profile '$profile_name' ($profile_uuid)"
 
       - name: Generate project
-        run: cd apple && xcodegen generate
+        # The one-time unlock (docs/unlock-design.md) is part of the App Store edition, and of no other.
+        run: cd apple && DISTAVO_UNLOCK=YES xcodegen generate
 
       # Manual signing: pin the Apple Distribution identity and the Mac App Store
       # provisioning profile so the archived app contains Contents/embedded.provisionprofile.
@@ -223,6 +224,11 @@ jobs:
             CODE_SIGN_IDENTITY="$DISTAVO_APP_SIGNING_IDENTITY" \
             DISTAVO_APPSTORE_PROFILE_NAME="$DISTAVO_APPSTORE_PROFILE_NAME" \
             archive
+          # Without the purchase in it, this version cannot be reviewed together with the purchase.
+          if ! grep -aq "uk.co.riera.distavo.unlock" build/Distavo-AppStore.xcarchive/Products/Applications/Distavo.app/Contents/MacOS/Distavo; then
+            echo "::error::The archived app does not contain the one-time unlock"
+            exit 1
+          fi
           # The profile is applied by configs/AppStore.xcconfig (target-scoped) from the
           # DISTAVO_APPSTORE_PROFILE_NAME user setting above. Passing
           # PROVISIONING_PROFILE_SPECIFIER on the command line would apply it to every
@@ -347,4 +353,6 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-        run: python3 scripts/submit-appstore-review.py --until submit
+        # 1.28.0 stops before the submission: Apple takes a first in-app purchase only together with a
+        # new version, added by hand on the version's page (docs/unlock-design.md, "Release order").
+        run: python3 scripts/submit-appstore-review.py --until attach

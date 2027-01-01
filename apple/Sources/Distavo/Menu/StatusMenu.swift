@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 import DistavoCore
+#if UNLOCK_ENABLED
+import DistavoUnlock
+#endif
 
 /// The MenuBarExtra menu contents. One Button per item, matching the Python
 /// rumps menu. "Support Distavo…" is present only when the donate link is set
@@ -65,6 +68,13 @@ struct StatusMenu: View {
                 }
             }
         }
+
+        #if UNLOCK_ENABLED
+        // The one-time unlock (docs/unlock-design.md): only while a note is really waiting.
+        if !controller.notesWaiting.isEmpty {
+            Button("\(UnlockText.waiting(controller.notesWaiting.count))…") { controller.showWaitingNotes() }
+        }
+        #endif
 
         // Unreadable after two identical conversion failures (Vikunja #5283/#5404): Retry or Bin.
         if !controller.unreadableRecordings.isEmpty {

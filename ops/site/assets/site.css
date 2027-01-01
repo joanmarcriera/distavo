@@ -79,6 +79,12 @@ a {
   text-decoration: none;
 }
 
+.nav-links a.nav-buy {
+  color: #1e45c8;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .nav-links a:hover {
   color: var(--ink);
 }
@@ -177,6 +183,24 @@ h1 {
   letter-spacing: 0;
 }
 
+.hero h1 {
+  font-size: clamp(2.2rem, 6vw, 4rem);
+  line-height: 1.02;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.hero h1 + .hero-actions {
+  margin: 4px 0 0;
+}
+
+.hero-req {
+  max-width: 640px;
+  margin: 12px 0 18px;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 0.95rem;
+}
+
 .lede {
   max-width: 640px;
   color: rgba(255, 255, 255, 0.84);
@@ -256,12 +280,6 @@ h1 {
   font-size: 1.26rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-}
-
-.setapp-note {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 0.88rem;
-  font-weight: 600;
 }
 
 .hero-meta {
@@ -532,6 +550,18 @@ h1 {
   padding: 2px 5px;
 }
 
+.table-scroll {
+  overflow-x: auto;
+}
+
+.model-table th,
+.model-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
 .list {
   padding-left: 22px;
 }
@@ -578,6 +608,7 @@ h1 {
 
 .footer-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
 }
 
@@ -842,4 +873,43 @@ h1 {
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+}
+
+.page-main pre {
+  overflow-x: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 14px/1.5 ui-monospace, Menlo, monospace;
+}
+
+.signup label {
+  display: block;
+  margin: 16px 0 6px;
+  font-weight: 700;
+}
+
+.signup input[type="email"] {
+  width: 100%;
+  max-width: 420px;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid #6b7280;
+  border-radius: 8px;
+  font: inherit;
+  background: #fff;
+  color: #161a20;
+}
+
+.signup button {
+  margin-top: 14px;
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.signup .trap {
+  position: absolute;
+  left: -9999px;
 }

@@ -14,6 +14,8 @@ public enum ProcessStatus: String, Equatable {
     /// marker, never transcribed, never `failed`; the menu offers to delete
     /// the file (Vikunja #2185).
     case tooShort = "too_short"
+    /// Transcribed and the transcript saved, but the note has to wait (`PipelineDeps.noteGate`).
+    case held
 }
 
 /// Thrown by any `PipelineDeps.transcribe` implementation for a condition that
@@ -265,6 +267,8 @@ public struct PipelineDeps {
     /// the rule inert, and a nil answer means "unknown": the take is transcribed as usual. The app wires it to
     /// `SpeechDetector` (DistavoEmbedded) in the Direct edition.
     public var speechActivity: ((URL) async -> SpeechActivity?)?
+    /// Whether the first note of a recording may be written now (`HeldNote.swift`). nil (the default) holds nothing.
+    public var noteGate: NoteGate?
 
     public init(
         convertToWav: @escaping (URL, URL) async throws -> Void,
@@ -427,6 +431,18 @@ public enum Pipeline {
             return ProcessResult(status: .skipped, base: base, message: "already being processed")
         }
 
+        // A note held earlier whose transcript is saved: written from that transcript, or still waiting. Either way
+        // nothing is transcribed again.
+        if variant == nil, state.isHeld(base, currentSize: DistavoState.fileSize(path)), hasSavedTranscript(workDir: workDir, base: base) {
+            return await writeHeldNote(base: base, sourcePath: path, config: config, deps: deps)
+        }
+        // Decided once, before the work: a recording that already has its note is never held (another version of it is
+        // a rewrite), and another version of one without a note is not made at all.
+        let isFirstNote = !state.isDone(sourceBase)
+        var hold: String?
+        if isFirstNote, let gate = deps.noteGate { hold = await gate.holdReason(sourceBase) }
+        if let hold, variant != nil { return ProcessResult(status: .held, base: base, message: hold) }
+
         // Too short to be a meeting? Decide from the source file when
         // AVFoundation can read it directly (WAV/M4A/…), otherwise from the
         // converted WAV below. Nothing is written yet, so this is cheap — and
@@ -444,6 +460,9 @@ public enum Pipeline {
             // caller only queues this once the normal run has already
             // succeeded, so there is nothing to defer back to.
             target = .ollama(url: override.url, model: override.model)
+        } else if hold != nil {
+            // No summary in this run, so an absent summariser must not keep the recording from being transcribed.
+            target = .ollama(url: "", model: "")   // never used: the run ends at the held note below
         } else {
             switch await chooseSummariser(config, reachable: deps.ollamaReachable,
                                           embeddedReadiness: deps.embeddedReadiness) {
@@ -837,6 +856,16 @@ public enum Pipeline {
                 catch { print("[Distavo] could not save \(base).segments.json: \(error.localizedDescription)") }
             }
 
+            if let hold {
+                let twin = alsoCaptured.map {
+                    [DuplicateCallDetector.alsoCapturedLine(otherBase: $0.otherBase, isPrimary: $0.isPrimary)]
+                } ?? []
+                state.markHeld(base, HeldNote(fileSize: DistavoState.fileSize(path), footer: provenanceFooter(from: result),
+                                              notes: ((result[LongRecording.notesKey] as? [String]) ?? []) + twin))
+                LongRecording.removeCaches(workDir: workDir, base: base)
+                return ProcessResult(status: .held, base: base, message: hold, transcriptPath: transcriptPath,
+                                     detectedLanguages: detectedLanguages, dominantLanguageCode: dominantCode)
+            }
             deps.onPhase?(.summarising)
             // The note language (Vikunja #2147, #2956): a per-recording
             // override (`<base>.language.json`) beats `summarise.note_language`,
@@ -1175,6 +1204,7 @@ public enum Pipeline {
             try noteText.write(to: notePath, atomically: true, encoding: .utf8)
             rememberTitle(noteMeta, config: config, workDir: workDir, base: base, calendar: calendarMatch)   // #2954, #2946
             state.markDone(base)
+            if isFirstNote { await deps.noteGate?.noteWritten(sourceBase) }
             var message = "note written"
             if !voiceNames.isEmpty {
                 message += "; voices recognised: " + voicePeople.joined(separator: ", ")

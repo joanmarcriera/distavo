@@ -1,2 +1,3 @@
 • Distavo ahora se descarga gratis. Grabar y transcribir es gratis y sin límite, y las 10 primeras notas también. Después, un solo pago desbloquea las notas ilimitadas. No hay suscripción.
+• Si no se puede acceder a Ollama, ahora recibes la transcripción enseguida, y la nota llega después. En los Mac con Apple Intelligence, Distavo puede ofrecerte escribir la nota con ella.
 • Si ya tienes Distavo, no cambia nada: lo conservas todo, sin coste.

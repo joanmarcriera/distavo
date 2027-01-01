@@ -1,2 +1,3 @@
 • Distavo ara es pot descarregar gratis. Gravar i transcriure és gratuït i sense límit, i les 10 primeres notes també. Després, un sol pagament desbloqueja les notes il·limitades. No hi ha subscripció.
+• Si no es pot arribar a Ollama, ara reps la transcripció de seguida, i la nota arriba més tard.
 • Si ja tens Distavo, no canvia res: ho conserves tot, sense cap cost.

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import DistavoCore
+import DistavoEmbedded
 
 // Processing Queue window (Vikunja #2952): a resizable window listing every
 // recording the scan knows about (copying / waiting / running / done / failed ...),
@@ -55,6 +56,7 @@ struct QueueView: View {
             Divider()
             if controller.offersOnDeviceNotes { onDeviceNotesOffer }
             if let command = controller.ollamaCommandNeeded { ollamaSteps(command) }
+            if let model = controller.awaitedNoteModel { NoteModelDownload(model: model) }
             if items.isEmpty {
                 emptyState
             } else {
@@ -84,10 +86,22 @@ struct QueueView: View {
     private var onDeviceNotesOffer: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Write the notes on this Mac?").font(.headline)
-            Text(OnDeviceNotesOffer.text).font(.callout).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
-                Button("No Thanks") { controller.declineOnDeviceNotes() }
+            if let model = controller.downloadableNoteModel {
+                Text(OnDeviceNotesOffer.downloadText(model)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Download and Write Notes") { controller.writeNotesOnThisMac(model: model.id) }
+                        .buttonStyle(.borderedProminent)
+                    if controller.appleCanWriteNotes {
+                        Button("Use Apple Intelligence") { controller.writeNotesOnThisMac() }.help(OnDeviceNotesOffer.text)
+                    }
+                    Button("Use Ollama Instead") { controller.declineOnDeviceNotes() }
+                }
+            } else {
+                Text(OnDeviceNotesOffer.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
+                    Button("No Thanks") { controller.declineOnDeviceNotes() }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -328,5 +342,44 @@ private struct QueueRow: View {
         case .converting, .transcribing, .summarising, .copying: return .accentColor
         default: return .secondary
         }
+    }
+}
+
+/// How far the note model's download is, while transcripts wait for it. Nothing once the model is there.
+private struct NoteModelDownload: View {
+    let model: EmbeddedSummaryModel
+    @State private var status: SummaryModelStatus?
+
+    var body: some View {
+        Group {
+            switch status {
+            case .downloading(let fraction):
+                line("Downloading the note model (\(Int(fraction * 100))%). The waiting notes are written when it ends.", fraction)
+            case .removed:
+                line("The note model was removed. Download it again in Settings > Summaries, or choose another way there.")
+            case .notDownloaded:
+                line("The note model is not downloaded yet. Distavo starts it by itself when there is enough free space.")
+            case .failed(let why):
+                line("The note model could not be downloaded: \(why)")
+            case .ready, nil:
+                EmptyView()
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                status = await SummaryModelManager.shared.status(model)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    private func line(_ text: String, _ fraction: Double? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let fraction { ProgressView(value: fraction).accessibilityLabel("Model download") }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
     }
 }

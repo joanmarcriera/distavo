@@ -46,13 +46,28 @@ extension WatcherController {
     }
 
     private func offersOnDeviceNotes(waiting: Int) -> Bool {
-        OnDeviceNotesOffer.shows(config: config, transcriptsWaiting: waiting, ready: EmbeddedSummariser.isAvailable,
+        OnDeviceNotesOffer.shows(config: config, transcriptsWaiting: waiting, ready: EmbeddedSummariser.isAvailable || downloadableNoteModel != nil,
                                  declined: UserDefaults.standard.bool(forKey: Self.declinedKey))
     }
 
-    func writeNotesOnThisMac() {
-        applyConfig(OnDeviceNotesOffer.switchedOn(config))
-        log("Notes are now written on this Mac with Apple Intelligence (chosen in the queue)")
+    var appleCanWriteNotes: Bool { EmbeddedSummariser.isAvailable }
+
+    /// The model Distavo would download for this Mac, or nil (memory, chip or edition).
+    var downloadableNoteModel: EmbeddedSummaryModel? {
+        OnDeviceNotesOffer.downloadable(from: SummaryModelEdition.selectable(), isAppleSilicon: HardwareProbe.isAppleSilicon)
+    }
+
+    /// The model is still downloading while transcripts wait.
+    var awaitedNoteModel: EmbeddedSummaryModel? {
+        OnDeviceNotesOffer.awaitsDownload(config: config, transcriptsWaiting: transcriptsWaiting.count)
+    }
+
+    func writeNotesOnThisMac(model: String = EmbeddedSummaryModelCatalog.appleID) {
+        applyConfig(OnDeviceNotesOffer.switchedOn(config, model: model))
+        log("Notes are now written on this Mac with \(EmbeddedSummaryModelCatalog.model(id: model).displayName) (chosen in the queue)")
+        // Start it here: a model removed earlier in Settings is fetched again only when the owner asks.
+        let chosen = EmbeddedSummaryModelCatalog.model(id: model)
+        if chosen.downloadMB > 0 { Task { await SummaryModelManager.shared.startDownload(chosen) } }
         if isPaused { processNow(includingNoSpeech: false) }   // the click asks for it; applyConfig waits while paused
     }
 

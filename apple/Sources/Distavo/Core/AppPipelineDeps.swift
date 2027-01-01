@@ -179,7 +179,7 @@ extension PipelineDeps {
         // stay failures, pointing the user back at Ollama.
         deps.embeddedReadiness = { model in
             guard model == EmbeddedSummaryModelCatalog.appleID else {
-                // Edition gate: Direct only for now (see SummaryModelEdition).
+                // Edition gate: not in Setapp (see SummaryModelEdition).
                 // Setapp shares Direct's config path, so a config naming Gemma
                 // must not silently start a download or run the engine there.
                 guard SummaryModelEdition.offersDownloadedModels else {

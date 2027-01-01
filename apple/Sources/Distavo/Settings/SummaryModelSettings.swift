@@ -3,13 +3,13 @@ import DistavoCore
 import DistavoEmbedded
 
 /// Which editions offer the downloadable local summary model (Vikunja #2198, S6).
-/// Rollout decision: Direct only for now; the App Store and Setapp builds keep
-/// Apple Intelligence only (sandbox/review verification of the MLX engine is
-/// still pending). The engine code stays linked in every edition — only the
-/// UI and the routing are gated, so flipping this is a one-line change.
+/// Direct and the App Store. MLX's Metal kernels, and kernels compiled while it
+/// runs, work inside the App Sandbox (checked 1 Jan 2027, docs/first-note.md).
+/// Setapp keeps Apple Intelligence only. The engine code is linked in every
+/// edition: only the UI and the routing are gated.
 enum SummaryModelEdition {
     static var offersDownloadedModels: Bool {
-        #if EDITION_DIRECT
+        #if EDITION_DIRECT || EDITION_APPSTORE
         true
         #else
         false

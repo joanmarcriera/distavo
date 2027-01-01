@@ -34,6 +34,9 @@ You need **at least 1 screenshot** uploaded; **3–5 is recommended**.
 
 ### Current screenshot status
 
+> Since 1.29.0 the App Store set is six new pictures (2880x1800, `01-finished-note.png` to `06-your-mac.png`);
+> the three files named in the table below are in git history only.
+
 Source of truth for both stores: `apple/metadata/screenshots/` (App Store — uploaded by
 `scripts/setup-appstore-listing.py`) and `apple/metadata/screenshots/setapp/` (Setapp, 4 shots,
 all 2560×1600).

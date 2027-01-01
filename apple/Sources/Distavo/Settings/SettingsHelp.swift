@@ -99,8 +99,9 @@ struct ServerHelpButton: View {
             return """
             # macOS, via Homebrew
             brew install ollama
-            ollama serve
-            ollama pull llama3.1:8b
+            brew services start ollama
+            sleep 3
+            \(OllamaSetup.pullCommand(model: OllamaSetup.recommendedModel()))
             """
         }
     }

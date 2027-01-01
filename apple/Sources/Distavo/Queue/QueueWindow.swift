@@ -54,6 +54,7 @@ struct QueueView: View {
             toolbar
             Divider()
             if controller.offersOnDeviceNotes { onDeviceNotesOffer }
+            if let command = controller.ollamaCommandNeeded { ollamaSteps(command) }
             if items.isEmpty {
                 emptyState
             } else {
@@ -87,6 +88,30 @@ struct QueueView: View {
             HStack {
                 Button("Write Notes on This Mac") { controller.writeNotesOnThisMac() }.buttonStyle(.borderedProminent)
                 Button("No Thanks") { controller.declineOnDeviceNotes() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
+    }
+
+    /// A transcript waits and only Ollama can write the note: what to install, with the command to copy.
+    private func ollamaSteps(_ command: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("The note needs Ollama").font(.headline)
+            Text(OllamaSetup.stepsText).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let reason = controller.appleIntelligenceHint {
+                Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Text(verbatim: command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                }
+                .accessibilityLabel("Copy the command")
+                Spacer()
+                if let url = URL(string: OllamaSetup.downloadPage) { Link("Download Ollama", destination: url) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

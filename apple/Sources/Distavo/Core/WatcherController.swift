@@ -751,7 +751,7 @@ final class WatcherController: ObservableObject {
                 notifier.notify(title: transcribed ? "Transcribed. The note is waiting" : "The note is waiting",
                                 body: (transcribed ? "The transcript of \(result.base) is saved. " : "\(result.base): ")
                                     + "Distavo writes the note when it can reach Ollama or the model chosen in "
-                                    + "Settings > Summaries.")
+                                    + "Settings > Summaries." + (transcribed ? onDeviceNotesHint : ""))
             }
             refreshFailedRecordings()   // the menu line and "Open Transcript", also in the middle of a long pass
         case .deferred:

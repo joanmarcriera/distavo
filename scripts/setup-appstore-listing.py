@@ -359,9 +359,8 @@ def upload_screenshots(client: AscClient, ver_loc_id: str, folder: Path) -> None
             return
         desktop = created["data"]
 
-    have = {s["attributes"].get("fileName")
-            for s in client.get(
-                f"/v1/appScreenshotSets/{desktop['id']}/appScreenshots")["data"]}
+    uploaded = client.get(f"/v1/appScreenshotSets/{desktop['id']}/appScreenshots")["data"]
+    have = {s["attributes"].get("fileName") for s in uploaded}
     for png in pngs:
         if png.name in have:
             print(f"screenshot {png.name}: already uploaded")
@@ -392,6 +391,13 @@ def upload_screenshots(client: AscClient, ver_loc_id: str, folder: Path) -> None
                                      "sourceFileChecksum": hashlib.md5(data).hexdigest()}}},
             f"commit screenshot {png.name}",
         )
+    # A new version starts with the previous one's pictures: take those away that are no longer in the folder. Last, so
+    # that the store is never left without one and the new ones keep their order.
+    wanted = {png.name for png in pngs}
+    for shot in uploaded:
+        if shot["attributes"].get("fileName") not in wanted:
+            client.mutate("DELETE", f"/v1/appScreenshots/{shot['id']}", None,
+                          f"remove old screenshot {shot['attributes'].get('fileName')}")
 
 
 def main() -> int:

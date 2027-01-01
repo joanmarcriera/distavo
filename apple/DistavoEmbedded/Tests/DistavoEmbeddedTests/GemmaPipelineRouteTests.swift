@@ -54,9 +54,9 @@ final class GemmaPipelineRouteTests: XCTestCase {
     }
 
     /// A download that fails its checksum is discarded and retried once (the
-    /// recording defers); failing a second time is final and says so, and the
-    /// recording is then reported failed with that message (not retried forever).
-    func testCorruptDownloadRetriesOnceThenFailsWithAClearMessage() async throws {
+    /// recording defers); failing a second time is final and says so: nothing is
+    /// downloaded again, and the note waits, with its transcript saved, for another choice in Settings.
+    func testCorruptDownloadRetriesOnceThenWaitsWithAClearMessage() async throws {
         try requireDisk()
         let rig = try GemmaRig(weights: nil, optedIn: true)   // serves empty files: the tokenizer sha rejects them
         let rec = try rig.addRecording(named: "Meeting 2026-07-07 14.59.07.wav")
@@ -69,11 +69,18 @@ final class GemmaPipelineRouteTests: XCTestCase {
         XCTAssertTrue(result.message.contains("integrity check"), result.message)
         try await rig.waitForDownloadToSettle()
         result = await rig.process(rec)                         // mismatch #2 -> permanent
-        XCTAssertEqual(result.status, .failed)
+        XCTAssertEqual(result.status, .deferredNeedLocal)
+        XCTAssertTrue(result.needsAnotherSummariser)
+        XCTAssertNotNil(result.transcriptPath)
         XCTAssertTrue(result.message.contains("could not be downloaded intact"), result.message)
         XCTAssertTrue(result.message.contains("Apple Intelligence or Ollama"), "must tell the user what to do: \(result.message)")
-        XCTAssertTrue(try rig.state().isFailed(result.base))
-        XCTAssertEqual(rig.transcribes.value, 1, "three scans, one transcription")
+        XCTAssertFalse(try rig.state().isFailed(result.base))
+        let fetched = rig.fetches.value
+        result = await rig.process(rec)
+        XCTAssertTrue(result.needsAnotherSummariser, "still final")
+        try await Task.sleep(nanoseconds: 500_000_000)     // a wrongly-started task would have fetched by now
+        XCTAssertEqual(rig.fetches.value, fetched, "a later scan downloads nothing")
+        XCTAssertEqual(rig.transcribes.value, 1, "four scans, one transcription")
         XCTAssertFalse(SummaryModelStore.isVerified(GemmaRig.model, root: rig.models))
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: SummaryModelStore.stagingDirectory(for: GemmaRig.model, root: rig.models).path), "staging is cleaned up")

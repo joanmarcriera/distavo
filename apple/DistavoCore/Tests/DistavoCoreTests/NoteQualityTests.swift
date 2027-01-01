@@ -91,6 +91,31 @@ final class NoteQualityTests: XCTestCase {
         XCTAssertTrue(groups[0].contains("Katrin") && groups[0].contains("Katrina"), "\(groups)")
     }
 
+    /// Real notes of 1 Jan 2027: a word that only ever opens a bullet, a cell or a label is an ordinary word.
+    func testWordsThatOnlyOpenAPhraseAreNotNames() {
+        for note in [
+            "*   **Launch Date:** Fixed for 18 January.\n*   **Budget:** Confirmed at 2,400.\n*   **Scope:** Five pages confirmed.\n"
+                + "*   **Timeline Pressure:** The site must be live.\n*   Confirm if ordering is needed.\n*   Prepare the first design.\n",
+            "*   Monday: Inquiry regarding internet\n| Inquire with building manager about internet line | Alex | on Monday |\n",
+            "| Name/Organisation | Role/Context | Evidence |\n|---|---|---|\n| Tom | Supplier | none |\n*   Contact the internal designer.\n",
+            "*   **Content Delivery:** By Thursday.\n*   **Timeline Constraint:** The site must be live.\n| Consult with brother | Priya |\n",
+            "- Testing with two cards\n| Test the page with two cards | Alex |\n",
+        ] {
+            XCTAssertEqual(NameConsistency.suspectGroups(in: note), [], note)
+        }
+    }
+
+    func testNamesInCellsLabelsAndFullNamesAreStillCompared() {
+        for note in [
+            "| Send the quote | Katrin |\n| Check it | Katrina |\n",
+            "- Katrin Weber: sends the quote\n- Katrina Weber: checks it\n",
+            "| Send the quote | Katrin Weber |\n| Check it | Katrina Weber |\n",
+            "- **Katrin:** sends the quote\n- The quote goes to Katrina next week\n",
+        ] {
+            XCTAssertEqual(NameConsistency.suspectGroups(in: note), [["Katrin", "Katrina"]], note)
+        }
+    }
+
     func testUnlabelledTranscriptIsNeverPlayback() {
         let all = narration.map { seg("SPEAKER_UNKNOWN", $0.text) }
         XCTAssertEqual(MeetingShapeGate.assess(segments: all, hasParticipantsSheet: false), .meeting)

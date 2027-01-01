@@ -10,6 +10,7 @@ final class WaitingTranscriptTests: XCTestCase {
         let recording: URL
         let state: DistavoState.Store
         var reachable = true
+        var onDevice = EmbeddedReadiness.ready
         var failure: Error?
         var answer = PipelineTests.validNote
         var hold: String?
@@ -46,6 +47,7 @@ final class WaitingTranscriptTests: XCTestCase {
                 audioDurationSeconds: { _ in nil })
             d.containerCreationDate = { _ in Date(timeIntervalSince1970: 1_790_000_000) }
             d.dayModeAllowed = { _ in true }
+            d.embeddedReadiness = { _ in self.onDevice }
             d.noteGate = NoteGate(holdReason: { _ in self.hold }, noteWritten: { self.written.append($0) })
             return d
         }
@@ -285,6 +287,44 @@ final class WaitingTranscriptTests: XCTestCase {
         let done = await rig.run()
         XCTAssertEqual(done.status, .done, done.message)
         XCTAssertEqual(SpeakerNames.load(workDir: rig.work, base: "demo")?.names, ["SPEAKER_00": "Berta"])
+    }
+
+    /// The chosen on-device model can never run on this Mac: the transcript is there all the same, and the note follows
+    /// when another way is chosen.
+    func testAModelThatCannotRunHereStillGivesTheTranscript() async throws {
+        let rig = try Rig()
+        rig.cfg.summarise.backend = "embedded"
+        rig.cfg.summarise.embeddedEnabled = true
+        rig.onDevice = .unsupported("needs macOS 26")
+        for _ in 0..<2 {
+            let r = await rig.run()
+            XCTAssertEqual(r.status, .deferredNeedLocal)
+            XCTAssertEqual(r.message, "needs macOS 26")
+            XCTAssertTrue(r.needsAnotherSummariser)
+            XCTAssertNotNil(r.transcriptPath)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rig.transcript().path))
+        XCTAssertFalse(rig.state.isFailed("demo"))
+        XCTAssertEqual(rig.waiting, ["demo"])
+        XCTAssertEqual(rig.written, [], "no free note is used")
+
+        rig.cfg.summarise.backend = "server"
+        let done = await rig.run()
+        XCTAssertEqual(done.status, .done, done.message)
+        XCTAssertFalse(done.needsAnotherSummariser)
+        XCTAssertEqual(rig.transcribed.count, 1)
+        XCTAssertEqual(rig.written, ["demo"])
+    }
+
+    func testAVariantWhoseModelCannotRunHereFails() async throws {
+        let rig = try Rig()
+        rig.cfg.summarise.backend = "embedded"
+        rig.cfg.summarise.embeddedEnabled = true
+        rig.onDevice = .unsupported("needs macOS 26")
+        let r = await Pipeline.processOne(path: rig.recording, config: rig.cfg, deps: rig.deps(), stableChecks: 1, stableDelay: 0,
+                                          variant: ProcessVariant(suffix: "other", transcribe: rig.cfg.transcribe))
+        XCTAssertEqual(r.status, .failed)
+        XCTAssertEqual(rig.transcribed, [])
     }
 
     func testAVariantStillWaitsUntranscribed() async throws {

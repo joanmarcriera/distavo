@@ -63,10 +63,10 @@ struct MarkdownScrollPane: NSViewRepresentable {
     /// characters — `Text(AttributedString(markdown:))` in pure SwiftUI
     /// understands that metadata and lays out paragraphs correctly, but
     /// `NSMutableAttributedString(_:)` drops it, so `NSTextView` renders
-    /// every block run on as one unbroken sentence. Distavo's own notes only
-    /// ever use `#`/`##`/`###` headings and `-` bullets (see `Prompt.swift`),
-    /// so a line-based renderer over the text's own real newlines covers
-    /// them exactly, without that bridging bug.
+    /// every block run on as one unbroken sentence. Distavo's own notes use
+    /// headings, bullets, `**bold**`, tables (the action items), `>` warnings
+    /// and `---` (see `Prompt.swift`), so a line-based renderer over the
+    /// text's own real newlines covers them, without that bridging bug.
     private static func render(_ text: String, plain: Bool) -> NSAttributedString {
         if plain {
             return NSAttributedString(string: text, attributes: [
@@ -77,27 +77,100 @@ struct MarkdownScrollPane: NSViewRepresentable {
         let bodyFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let result = NSMutableAttributedString()
         let lines = text.components(separatedBy: "\n")
-        for (i, rawLine) in lines.enumerated() {
-            var line = Substring(rawLine)
-            var font = bodyFont
-            var prefix = ""
-            if line.hasPrefix("### ") {
-                font = .boldSystemFont(ofSize: NSFont.systemFontSize + 1); line = line.dropFirst(4)
-            } else if line.hasPrefix("## ") {
-                font = .boldSystemFont(ofSize: NSFont.systemFontSize + 3); line = line.dropFirst(3)
-            } else if line.hasPrefix("# ") {
-                font = .boldSystemFont(ofSize: NSFont.systemFontSize + 6); line = line.dropFirst(2)
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                prefix = "•  "; line = line.dropFirst(2)
+        var i = 0
+        while i < lines.count {
+            // A table: a row, then |---|---|, then the rows that follow.
+            if i + 1 < lines.count, let head = cells(lines[i]), isDivider(lines[i + 1]) {
+                var rows = [head]
+                i += 2
+                while i < lines.count, let row = cells(lines[i]) { rows.append(row); i += 1 }
+                result.append(table(rows, font: bodyFont))
+                continue
             }
+            let indent = lines[i].prefix(while: { $0 == " " || $0 == "\t" }).count
+            var line = lines[i].dropFirst(indent)
+            var font = bodyFont
+            var color = NSColor.labelColor
             let style = NSMutableParagraphStyle()
-            style.paragraphSpacing = font.pointSize > bodyFont.pointSize ? 6 : 2
-            result.append(NSAttributedString(string: prefix + String(line), attributes: [
-                .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
-            ]))
-            if i < lines.count - 1 { result.append(NSAttributedString(string: "\n")) }
+            style.paragraphSpacing = 2
+            var prefix = ""
+            if let level = [1, 2, 3].first(where: { line.hasPrefix(String(repeating: "#", count: $0) + " ") }) {
+                font = .boldSystemFont(ofSize: NSFont.systemFontSize + [6, 3, 1][level - 1]); line = line.dropFirst(level + 1)
+                style.paragraphSpacing = 6
+            } else if line == "---" {
+                line = ""
+            } else {
+                if line.hasPrefix(">") {
+                    line = line.dropFirst().drop(while: { $0 == " " })
+                    color = .secondaryLabelColor
+                    style.firstLineHeadIndent = 12
+                    if line.hasPrefix("[!"), let end = line.firstIndex(of: "]") {
+                        line = line[line.index(after: end)...].drop(while: { $0 == " " }); font = .boldSystemFont(ofSize: bodyFont.pointSize)
+                    }
+                }
+                if ["- ", "* ", "+ "].contains(where: line.hasPrefix) {
+                    prefix = "•\t"; line = line.dropFirst(2).drop(while: { $0 == " " })
+                    style.firstLineHeadIndent += CGFloat(indent) * 4
+                    style.tabStops = [NSTextTab(textAlignment: .left, location: style.firstLineHeadIndent + 14)]
+                }
+                style.headIndent = style.firstLineHeadIndent + (prefix.isEmpty ? 0 : 14)
+            }
+            let shown = inline(prefix + line, font: font, color: color)
+            if i < lines.count - 1 { shown.append(NSAttributedString(string: "\n")) }
+            shown.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: shown.length))
+            result.append(shown)
+            i += 1
         }
         return result
+    }
+
+    /// `**bold**` inside a line; an unpaired `**` stays as written.
+    private static func inline(_ text: String, font: NSFont, color: NSColor) -> NSMutableAttributedString {
+        let parts = text.components(separatedBy: "**")
+        let paired = parts.count % 2 == 1
+        let out = NSMutableAttributedString()
+        for (i, part) in (paired ? parts : [text]).enumerated() where !part.isEmpty {
+            out.append(NSAttributedString(string: part, attributes: [
+                .font: i % 2 == 1 ? NSFont.boldSystemFont(ofSize: font.pointSize) : font, .foregroundColor: color,
+            ]))
+        }
+        return out
+    }
+
+    private static func cells(_ line: String) -> [String]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.count > 2, t.hasPrefix("|"), t.hasSuffix("|") else { return nil }
+        return t.dropFirst().dropLast().replacingOccurrences(of: "\\|", with: "\u{1}").components(separatedBy: "|")
+            .map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isDivider(_ line: String) -> Bool {
+        cells(line)?.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } } ?? false
+    }
+
+    /// The first row is the head. A row with fewer cells is filled up, one with more keeps the rest in its last cell.
+    private static func table(_ rows: [[String]], font: NSFont) -> NSAttributedString {
+        let columns = rows[0].count
+        let table = NSTextTable()
+        table.numberOfColumns = columns
+        table.collapsesBorders = true
+        let out = NSMutableAttributedString()
+        for (r, row) in rows.enumerated() {
+            for c in 0..<columns {
+                let text = c >= row.count ? "" : c == columns - 1 ? row[c...].joined(separator: " | ") : row[c]
+                let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
+                block.setBorderColor(.separatorColor)
+                block.setWidth(1, type: .absoluteValueType, for: .border)
+                block.setWidth(5, type: .absoluteValueType, for: .padding)
+                let style = NSMutableParagraphStyle()
+                style.textBlocks = [block]
+                let cell = inline(text, font: r == 0 ? .boldSystemFont(ofSize: font.pointSize) : font, color: .labelColor)
+                cell.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                cell.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: cell.length))
+                out.append(cell)
+            }
+        }
+        return out
     }
 
     @MainActor

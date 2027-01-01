@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import DistavoCore
 
 /// A small "(?)" button that reveals explanatory text in a popover.
 struct HelpButton: View {

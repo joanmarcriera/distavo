@@ -36,13 +36,14 @@ public enum NameConsistency {
             // A bullet or table row ("- Katrin: ...", "| Katrin |") starts with a label that may be a name; a prose
             // line starts with a capitalised ordinary word, which is not evidence of one.
             let marked = text.drop(while: { $0 == " " }).first.map { "-*|>".contains($0) || $0.isNumber } ?? false
+            let label = titledLabel(text)
             for (i, tok) in tokens(text).enumerated() {
                 // A capitalised word that opens a sentence is not evidence of a name; a bullet or table row
                 // ("- Katrin: ...", "| Katrin |") starts with a label that may be one.
                 if (i == 0 && !marked) || tok.afterSentenceEnd { continue }
                 let word = tok.word
                 guard isCandidate(word) else { continue }
-                if !tok.opensSentence { named.insert(word) }
+                if !tok.opensSentence && i >= label { named.insert(word) }
                 guard seen.insert(word).inserted else { continue }
                 order.append(word)
             }
@@ -109,6 +110,16 @@ public enum NameConsistency {
         }
         flush()
         return out
+    }
+
+    /// How many words the bold label of several words holds that opens a line ("**Timeline Constraint:** ..."), or 0:
+    /// such a title is written in capitals whatever it says. "**Katrin:**" and the Speakers list's "Katrin Weber:" count.
+    private static func titledLabel(_ line: String) -> Int {
+        let parts = line.components(separatedBy: "**")
+        guard parts.count >= 3, !parts[0].contains(where: \.isLetter),
+              parts[1].hasSuffix(":") || parts[2].hasPrefix(":") else { return 0 }
+        let words = tokens(parts[1]).count
+        return words > 1 ? words : 0
     }
 
     private static func isCandidate(_ w: String) -> Bool {

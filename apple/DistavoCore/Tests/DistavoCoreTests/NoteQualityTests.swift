@@ -98,6 +98,7 @@ final class NoteQualityTests: XCTestCase {
                 + "*   **Timeline Pressure:** The site must be live.\n*   Confirm if ordering is needed.\n*   Prepare the first design.\n",
             "*   Monday: Inquiry regarding internet\n| Inquire with building manager about internet line | Alex | on Monday |\n",
             "| Name/Organisation | Role/Context | Evidence |\n|---|---|---|\n| Tom | Supplier | none |\n*   Contact the internal designer.\n",
+            "*   **Content Delivery:** By Thursday.\n*   **Timeline Constraint:** The site must be live.\n| Consult with brother | Priya |\n",
             "- Testing with two cards\n| Test the page with two cards | Alex |\n",
         ] {
             XCTAssertEqual(NameConsistency.suspectGroups(in: note), [], note)
@@ -107,6 +108,7 @@ final class NoteQualityTests: XCTestCase {
     func testNamesInCellsLabelsAndFullNamesAreStillCompared() {
         for note in [
             "| Send the quote | Katrin |\n| Check it | Katrina |\n",
+            "- Katrin Weber: sends the quote\n- Katrina Weber: checks it\n",
             "| Send the quote | Katrin Weber |\n| Check it | Katrina Weber |\n",
             "- **Katrin:** sends the quote\n- The quote goes to Katrina next week\n",
         ] {

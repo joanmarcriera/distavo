@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICF transcript format: free checker and Word file</title>
+  <meta name="description" content="Turn a Zoom, Teams or Otter transcript into the Word format ICF asks for: coach and client labelled, a time at every change of speaker. Nothing is uploaded.">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="canonical" href="https://distavo.com/coaching-transcript/">
+  <meta property="og:title" content="ICF transcript format: free checker and Word file">
+  <meta property="og:description" content="Turn a Zoom, Teams or Otter transcript into the Word format ICF asks for: coach and client labelled, a time at every change of speaker. Nothing is uploaded.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://distavo.com/coaching-transcript/">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Coaching transcript checker","url":"https://distavo.com/coaching-transcript/","applicationCategory":"BusinessApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+  </script>
+  <link rel="stylesheet" href="/coaching-transcript/transcript.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <nav class="nav" aria-label="Primary">
+      <a class="brand" href="/"><span class="brand-mark"></span><span>Distavo</span></a>
+      <div class="nav-links">
+        <a class="nav-buy" href="https://apps.apple.com/us/app/distavo/id6785437932">Mac App Store</a>
+        <a href="/">Home</a>
+        <a href="/setup/">Setup</a>
+        <a href="/support/">Support</a>
+      </div>
+    </nav>
+  </header>
+  <main id="main" class="page-main">
+    <h1>Put your coaching transcript in ICF format</h1>
+    <p>ICF asks for a Word file with every word, coach and client on separate lines, and a time at every change of speaker. Choose the transcript you have, say who the coach is, and download that file. It works inside this page: your client's words are not uploaded.</p>
+
+    <div class="tool">
+      <label for="file">Your transcript (.vtt, .srt, .txt or .docx)</label>
+      <input id="file" type="file" accept=".vtt,.srt,.txt,.docx">
+      <label for="paste">Or paste it</label>
+      <textarea id="paste" placeholder="00:00:04 Anna: What would you like to work on today?&#10;00:00:09 Ben: I keep putting off a conversation with my manager."></textarea>
+      <button id="read" class="button primary" type="button">Read the pasted text</button>
+      <p id="message" role="status"></p>
+      <div id="result" class="tool" hidden>
+        <h2>Who is who</h2>
+        <p>This is a guess from who asks more questions. Change it if it's wrong.</p>
+        <div id="speakers"></div>
+        <h2>Checks</h2>
+        <ul id="checks" class="checks"></ul>
+        <h2>How it starts</h2>
+        <div id="preview"></div>
+        <button id="download" class="button primary" type="button">Download the Word file</button>
+      </div>
+      <h2>Check the recording too</h2>
+      <label for="audio">Your recording</label>
+      <input id="audio" type="file" accept="audio/*,video/mp4,.mp3,.wma,.mp4,.m4a">
+      <ul id="audio-checks" class="checks" aria-live="polite"></ul>
+    </div>
+
+    <h2>No transcript yet?</h2>
+    <p>Distavo is a Mac app that makes one without sending the recording to anyone. Drop the recording in a folder, name the two speakers Coach and Client, and export a Word file with the times in it. It also writes a short note after each session, with what the client decided and will do.</p>
+    <p>It needs an Apple Silicon Mac with macOS 14 or later, and <a href="/setup/">Ollama, which is free</a>, set up first. US$29, £29 or €35, paid once.</p>
+    <p><a class="button primary" href="https://apps.apple.com/app/id6785437932">Get Distavo on the Mac App Store</a></p>
+
+    <h2>What changes on 1 April 2027</h2>
+    <p>For ACC and PCC portfolio applications, ICF is replacing the recording and transcript with a form from your mentor coach, who reviews at least three of your sessions. Until 31 March you can apply either way. MCC applicants still send recordings with transcripts. <a href="https://icfsupport.freshdesk.com/support/solutions/articles/5000900518-2027-changes-to-acc-and-pcc-credential-requirements">ICF's page on the change</a></p>
+
+    <h2>ICF's rules for the files</h2>
+    <ul class="list">
+      <li>A full, unedited session of 20 to 60 minutes with a real client, sound only.</li>
+      <li>MP3, WMA, MP4 or M4A, in one file of 95 MB or less.</li>
+      <li>A word-for-word transcript as .doc or .docx, in the language of the session. If ICF doesn't offer the evaluation in that language, add an English one.</li>
+      <li>Only letters and numbers in the file names, and only first names in the session.</li>
+      <li>Written permission from the client to use the recording.</li>
+    </ul>
+    <p>Read on ICF's <a href="https://coachingfederation.org/credentialing/performance-evaluations/">performance evaluation page</a> on 1 January 2027. Check there before you apply. This page is not connected with ICF or approved by it.</p>
+  </main>
+  <footer class="site-footer"><div class="footer-inner"><span>Distavo.</span>
+    <div class="footer-links"><a href="/">Home</a><a href="/privacy/">Privacy</a><a href="/support/">Support</a></div></div></footer>
+  <script src="/coaching-transcript/transcript.js"></script>
+</body>
+</html>

@@ -61,7 +61,15 @@
 
     <h2>Do you want the rest of the guide?</h2>
     <p>This is one chapter of a planned guide, "Private AI on your Mac", for people who work with client data. The other nine would cover choosing a model for your Mac's memory, letters and summaries, long documents, meeting notes, and what to tell clients. The planned price is US$24. We'll write it if enough people want it.</p>
-    <p>News about the guide will appear on this page. If you'd like it to exist, say so in a <a href="https://github.com/joanmarcriera/distavo/issues/new">GitHub issue</a>, which is public.</p>
+    <form id="signup" class="signup">
+      <label for="email">Your email address</label>
+      <input id="email" name="email" type="email" autocomplete="email" required>
+      <p class="trap" aria-hidden="true"><label for="company">Leave this empty</label><input id="company" name="company" tabindex="-1" autocomplete="off"></p>
+      <div><button id="send" class="button primary" type="submit">Tell me when it's ready</button></div>
+      <p id="status" role="status"></p>
+      <p>Marc Riera, the maker of Distavo, keeps your address only to write to you about this guide. To be removed, reply to any message, or ask through the <a href="/feedback/">feedback form</a> with the same address. If the guide isn't made, the list is deleted. More in the <a href="/privacy/">privacy policy</a>.</p>
+    </form>
+    <noscript><p>The form needs JavaScript. The chapter and the script above don't.</p></noscript>
 
     <h2>Meeting notes without the setup</h2>
     <p>Distavo is a Mac app that records a meeting, transcribes it on your Mac and has a model of your choice write the note. <a href="/">See how it works</a>.</p>
@@ -79,5 +87,31 @@
     </div>
   </footer>
 
+<script>
+  // Sends the address to the guide's own n8n webhook.
+  const WEBHOOK = "https://n8n.joanmarcriera.es/webhook/distavo-guide";
+  const form = document.getElementById('signup');
+  const button = document.getElementById('send');
+  const status = document.getElementById('status');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    status.textContent = 'Sending…';
+    try {
+      const reply = await fetch(WEBHOOK, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: form.email.value.trim(), honeypot: form.company.value,
+                               list: 'private-ai-mac', ts: new Date().toISOString() })
+      });
+      if (!reply.ok) throw new Error('HTTP ' + reply.status);
+      form.reset();
+      status.textContent = "Thank you. We'll write when there is news about the guide.";
+    } catch (error) {
+      status.textContent = "That didn't go through. Please try again later.";
+    }
+    button.disabled = false;
+  });
+</script>
 </body>
 </html>

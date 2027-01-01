@@ -874,3 +874,11 @@ h1 {
   text-align: left;
   vertical-align: top;
 }
+
+.page-main pre {
+  overflow-x: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 14px/1.5 ui-monospace, Menlo, monospace;
+}

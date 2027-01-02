@@ -11,6 +11,21 @@ final class LocalSummaryTests: XCTestCase {
         AsyncStream { c in chunks.forEach { c.yield($0) }; c.finish() }
     }
 
+    /// Seen with the real model: a finished note, its thinking, then the same note again.
+    func testThinkingNeverReachesTheNote() async throws {
+        let note = "# Meeting notes\n\n## Findings\n\n- One\n\n## Tasks\n\n- [ ] Send the sheet"
+        let twice = try await LoopGuard.collect(stream([note, "\n\n", "<|channel>", "thought\nThe user wants", "<channel|>", note]))
+        XCTAssertEqual(twice.text, note)
+        XCTAssertFalse(twice.looped)
+        let before = try await LoopGuard.collect(stream(["<|channel>", "thought\nLet me see", "<channel|>", note]))
+        XCTAssertEqual(before.text, note)
+        // Interrupted halfway: the whole second answer counts, not the start of the first.
+        XCTAssertEqual(LoopGuard.answer("# Meeting<|channel>thought\nAgain<channel|>\(note)"), note)
+        XCTAssertEqual(LoopGuard.answer("\(note)<|channel>thought\nnever ends"), note)
+        XCTAssertEqual(LoopGuard.answer("<|channel>thought\nnever ends"), "")
+        XCTAssertEqual(LoopGuard.answer("a plain answer \n"), "a plain answer \n")
+    }
+
     func testCollectReturnsFullTextWhenNotLooping() async throws {
         let r = try await LoopGuard.collect(stream((1...100).map { "word\($0) " }))
         XCTAssertFalse(r.looped)

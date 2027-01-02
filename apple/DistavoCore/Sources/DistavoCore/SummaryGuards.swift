@@ -58,9 +58,25 @@ extension LoopGuard {
         for try await chunk in chunks {
             out += chunk
             n += 1
-            if n % checkEveryTokens == 0 && isLooping(out) { return (out, true) }
+            // The note is finished and the model starts to think about it: what follows is the same note again.
+            if chunk.contains(thoughtStart), out.contains("\n## Tasks\n") { return (answer(out), false) }
+            if n % checkEveryTokens == 0 && isLooping(out) { return (answer(out), true) }
         }
-        return (out, false)
+        return (answer(out), false)
+    }
+
+    static let thoughtStart = "<|channel>", thoughtEnd = "<channel|>"
+
+    /// The answer without the model's thinking. Gemma e4b sometimes thinks although thinking is off: seen after a
+    /// finished note, followed by the whole note once more (2 of 8 notes, 2 January 2027). Of several answers the longest
+    /// counts, so one cut off by the token limit never replaces a whole one. Thinking that never ends is dropped.
+    static func answer(_ text: String) -> String {
+        guard text.contains(thoughtStart) || text.contains(thoughtEnd) else { return text }
+        let answers = text.components(separatedBy: thoughtStart).enumerated().map { i, part -> String in
+            if let end = part.range(of: thoughtEnd) { return String(part[end.upperBound...]) }
+            return i == 0 ? part : ""
+        }
+        return answers.max { $0.count < $1.count }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     /// Run `attempt` (one generation at the given temperature, returning its

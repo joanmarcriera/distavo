@@ -316,6 +316,7 @@ public enum Prompt {
         let hint = participants?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let padBlock = scratchpad?.promptBlock() ?? ""
         let block = (pinOwnerName ? OwnerName.promptBlock(noteOwner) : "")   // "" unless on AND a real personal name
+            + (pinOwnerName ? Greetings.promptBlock(transcript, owner: noteOwner.trimmingCharacters(in: .whitespacesAndNewlines)) : "")
             + (hint.isEmpty ? "" : participantsBlock.replacingOccurrences(of: "{participants}", with: hint))
             + calendarAttendeesText(calendarAttendees)   // #2946; "" = byte-identical
             + glossaryText(glossary)

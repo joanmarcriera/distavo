@@ -103,6 +103,50 @@ enum Greetings {
             + lines.joined(separator: "\n") + "\n\n"
     }
 
+    /// Label to name, only where the greetings settle both: two speakers who open the meeting by greeting each other.
+    /// The known owner goes by the owner's own name, and nothing is said when the greeting was for somebody else.
+    static func bothNames(in transcript: String, owner: String = "", ownerSpeaker: String = "") -> [String: String] {
+        let found = greeted(in: transcript)
+        guard found.speakers.count == 2, found.names.count == 2, found.names.allSatisfy(\.opens), found.names[0].name != found.names[1].name,
+              found.speakers.allSatisfy({ $0.range(of: #"^SPEAKER_\d+$"#, options: .regularExpression) != nil }) else { return [:] }
+        var names = [found.names[0].speaker: found.names[1].name, found.names[1].speaker: found.names[0].name]
+        if let heard = names[ownerSpeaker], OwnerName.isPersonName(owner) {
+            guard mayBe(heard, owner) else { return [:] }
+            names[ownerSpeaker] = owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return names
+    }
+
+    /// The finished note with those names instead of the labels: the downloaded model left "SPEAKER_00" in its French and Catalan
+    /// notes. The Speakers section keeps the label beside the name, as in the transcript. A note that says otherwise stays as it is.
+    static func naming(_ note: String, _ names: [String: String]) -> String {
+        guard !names.isEmpty else { return note }
+        func label(_ l: String) -> String { l.replacingOccurrences(of: "_", with: #"\\?_"#) + #"(?!\d)"# }
+        func name(_ n: String) -> String { #"(?<!\p{L})"# + NSRegularExpression.escapedPattern(for: n) + #"(?!\p{L})"# }
+        func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+        for (l, n) in names {
+            for (other, otherName) in names where other != l {
+                if has(note, name(otherName) + #"\*{0,2} ?[(\[]"# + label(l)) || has(note, label(l) + #"\*{0,2}(?: ?[(\[]|: ?\*{0,2} ?)"# + name(otherName)) { return note }
+            }
+            if n.contains("SPEAKER_") { return note }
+        }
+        var inSpeakers = false
+        return note.components(separatedBy: "\n").map { line in
+            if line.hasPrefix("#") {
+                inSpeakers = line.trimmingCharacters(in: CharacterSet(charactersIn: " \t*:#_")).lowercased() == "speakers"
+            }
+            var out = line
+            for (l, n) in names.sorted(by: { $0.key < $1.key }) {
+                if inSpeakers, has(out, name(n)) { continue }
+                let plain = NSRegularExpression.escapedTemplate(for: n)
+                let steps = inSpeakers ? [(label(l), "\(plain) (\(l))")]
+                    : [(name(n) + #" ?[(\[]"# + label(l) + #"[)\]]"#, plain), (label(l) + #" ?[(\[]"# + name(n) + #"[)\]]"#, plain), (label(l), plain)]
+                for (pattern, with) in steps { out = out.replacingOccurrences(of: pattern, with: with, options: .regularExpression) }
+            }
+            return out
+        }.joined(separator: "\n")
+    }
+
     /// Could `name` be the owner, misheard ("Mark" for "Marc"), by another of their names, or by a familiar one ("Bob")?
     static func mayBe(_ name: String, _ owner: String) -> Bool {
         func fold(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased() }

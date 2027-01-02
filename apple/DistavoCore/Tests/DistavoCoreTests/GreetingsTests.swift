@@ -100,4 +100,40 @@ final class GreetingsTests: XCTestCase {
         }
         XCTAssertFalse(Greetings.mayBe("Carl", "Sara")); XCTAssertFalse(Greetings.mayBe("Daniel", "Nora")); XCTAssertFalse(Greetings.mayBe("Tom", "Helen"))
     }
+
+    private let mutual: [(Int, String)] = [(0, "Bonjour Daniel. On commence ?"), (1, "Bonjour Nora. Oui."), (0, "Très bien.")]
+
+    func testBothNamesOnlyWhenBothGreetEachOther() {
+        XCTAssertEqual(Greetings.bothNames(in: talk(mutual[0], mutual[1], mutual[2])), ["SPEAKER_00": "Nora", "SPEAKER_01": "Daniel"])
+        XCTAssertEqual(Greetings.bothNames(in: talk(mutual[0], (1, "Oui."))), [:])
+        XCTAssertEqual(Greetings.bothNames(in: talk(mutual[0], mutual[1], (2, "Salut."))), [:])
+        XCTAssertEqual(Greetings.bothNames(in: talk(mutual[0], mutual[1]), owner: "Norah Pi", ownerSpeaker: "SPEAKER_00"),
+                       ["SPEAKER_00": "Norah Pi", "SPEAKER_01": "Daniel"])
+        XCTAssertEqual(Greetings.bothNames(in: talk(mutual[0], mutual[1]), owner: "Marc", ownerSpeaker: "SPEAKER_00"), [:])
+    }
+
+    func testTheNoteGetsTheNames() {
+        let names = ["SPEAKER_00": "Nora", "SPEAKER_01": "Daniel"]
+        let note = """
+        ## Speakers
+        SPEAKER_00: Consultant
+        Daniel (SPEAKER_01)
+        ## Actions
+        | Envoyer | SPEAKER\\_00 | vendredi |
+        - Nora (SPEAKER_00) parle avec SPEAKER_01, pas SPEAKER_012.
+        """
+        XCTAssertEqual(Greetings.naming(note, names), """
+        ## Speakers
+        Nora (SPEAKER_00): Consultant
+        Daniel (SPEAKER_01)
+        ## Actions
+        | Envoyer | Nora | vendredi |
+        - Nora parle avec Daniel, pas SPEAKER_012.
+        """)
+        for said in ["Daniel (SPEAKER_00)", "SPEAKER_00: Daniel", "**Nora** (SPEAKER_01)", "SPEAKER_01 (Nora)"] {
+            let other = "## Speakers\n\(said)\n## Tasks\n- [ ] A — owner: SPEAKER_00"
+            XCTAssertEqual(Greetings.naming(other, names), other, said)
+        }
+        XCTAssertEqual(Greetings.naming(note, [:]), note)
+    }
 }

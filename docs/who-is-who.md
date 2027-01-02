@@ -11,6 +11,10 @@ other one's tasks. `Greetings` reads the greetings in the transcript and puts th
 - nothing at all when labels are names or unknown voices, when a speaker greets two names, when two greet the same one, or when the
   name is followed by another name ("Guten Tag, Müller, Firma Weber").
 
+When two speakers open the meeting by greeting each other, both names are settled, and the finished note gets them in place of
+`SPEAKER_00` and `SPEAKER_01` (`Greetings.naming`, the last step). The Speakers section keeps the label beside the name. A note
+that pairs them the other way round stays as it is.
+
 It belongs to `summarise.name_check`, which is on for new installs. Greetings are known in English, Catalan, Spanish,
 French, German, Dutch, Italian and Portuguese.
 

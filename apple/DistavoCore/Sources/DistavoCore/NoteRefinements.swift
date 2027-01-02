@@ -6,6 +6,7 @@
 //  - `summarise.resolve_relative_dates` -> `SpokenDue` for the due day of a task, then `RelativeDates` (D083)
 //  - `summarise.verify_steps` -> `StepVerifier` (D059), read from `context.verifySteps`, which the pipeline
 //    sets only for an Ollama target (the only prompt that asks for the quotes)
+//  - `summarise.name_check` -> `Greetings.naming`: the names two people greeted each other with, instead of the labels
 
 import Foundation
 
@@ -31,6 +32,11 @@ public enum NoteRefinements {
             // The task's due day first: once it is a date, `RelativeDates` leaves the line alone.
             text = SpokenDue.resolve(note: text, recordingDate: date, timeZone: timeZone, languages: languages)
             text = RelativeDates.resolve(note: text, recordingDate: date, timeZone: timeZone)
+        }
+        // Last: the passes above match the labels against the transcript.
+        if context.pinOwnerName {
+            text = Greetings.naming(text, Greetings.bothNames(in: context.wholeTranscript ?? transcript, owner: context.noteOwner,
+                                                              ownerSpeaker: context.userSpeaker))
         }
         return Result(text: text, notes: notes)
     }

@@ -280,38 +280,6 @@ public enum Prompt {
         return best.key.rawValue
     }
 
-    /// The recording day and the 7 days after it, weekday and date, as part of the metadata block. Given
-    /// only the start date, gemma4:12b got the arithmetic wrong: "maandag" said on a Thursday came back
-    /// as Friday, and "donderdag" as the day before the meeting. Reading a list needs no arithmetic. One week only:
-    /// with two, the model often took the second Friday. Task lines do not rely on it (`SpokenDue`).
-    /// Asked for only when `summarise.resolve_relative_dates` is on; "" without a date.
-    static func dayTable(_ date: Date?, timeZone: TimeZone = .current, language: String? = nil) -> String {
-        guard let date else { return "" }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        let f = DateFormatter()
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_GB")
-        f.timeZone = timeZone
-        f.dateFormat = "EEEE d MMMM yyyy (yyyy-MM-dd)"
-        // The day's name as the speakers say it, from the system's own locale data: with English names
-        // alone the model still did not connect "maandag" to Monday.
-        let local = DateFormatter()
-        local.calendar = cal
-        local.timeZone = timeZone
-        local.dateFormat = "EEEE"
-        let code = language.flatMap { ["", "en", "auto"].contains($0) ? nil : $0 }
-        if let code { local.locale = Locale(identifier: code) }
-        let days = (0...7).compactMap { n -> String? in
-            guard let day = cal.date(byAdding: .day, value: n, to: date) else { return nil }
-            let tag = n == 0 ? "today, the recording day: " : n == 1 ? "tomorrow: " : ""
-            let spoken = code == nil ? "" : "\(local.string(from: day)) = "
-            return "  - \(tag)\(spoken)\(f.string(from: day))"
-        }
-        return "\n- Calendar. Look every spoken day up here, in whatever language it was said; do not calculate it. "
-            + "Each weekday is listed once, as the next one after the recording day:\n" + days.joined(separator: "\n")
-    }
-
     /// Replacement for the "Use British English." rule when the note should be
     /// written in another language (Vikunja #2147, #2956): hand-written native
     /// text for Catalan and Spanish, a generic English-worded instruction
@@ -356,7 +324,7 @@ public enum Prompt {
             + StepVerifier.promptBlock(verifySteps)    // D059; "" = byte-identical
         var base = style == .factsFirst
             ? factsFirstTemplate.replacingOccurrences(of: "{meeting_datetime}", with: meetingDateText(meetingDate)
-                + (spokenDays ? dayTable(meetingDate, language: spokenLanguage(transcript) ?? noteLanguage) : ""))
+                + (spokenDays && meetingDate != nil ? SpokenDays.promptRule : ""))
             : Self.template
         // A summary template (#2940) swaps the section list; nil leaves the
         // text, and so the whole prompt, byte-identical to before.

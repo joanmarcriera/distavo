@@ -178,8 +178,8 @@ public struct NoteContext: Equatable, Sendable {
     /// `summarise.verify_steps` on an Ollama target (`StepVerifier`, D059): the prompt asks for a quote per plan
     /// step and the note is checked. false = prompt and note byte-identical.
     public var verifySteps: Bool = false
-    /// `summarise.resolve_relative_dates` on an Ollama target: the prompt lists the coming days with their dates
-    /// (`Prompt.dayTable`) and asks for each task's due day in the words spoken (`SpokenDue`). false = byte-identical.
+    /// `summarise.resolve_relative_dates` on an Ollama target: the prompt asks whether a spoken day was past or to come
+    /// (`SpokenDays`) and asks for each task's due day in the words spoken (`SpokenDue`). false = byte-identical.
     public var spokenDays: Bool = false
     /// Facts-first only: write a ledger of at most this many rows and put the notes first in priority
     /// (`SummaryCompleteness`, the one retry after an answer that never got past its ledger). nil = the prompt is byte-identical.

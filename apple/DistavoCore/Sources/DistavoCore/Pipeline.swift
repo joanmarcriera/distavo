@@ -65,6 +65,9 @@ public enum SummariseTarget: Equatable, Sendable {
     /// carried here because the summarise closure never sees `Config`
     /// (Vikunja #2198).
     case embedded(model: String)
+
+    /// The prompt has room for the rules about spoken days; Apple's small window has not.
+    var readsSpokenDays: Bool { self != .embedded(model: EmbeddedSummaryModelCatalog.appleID) }
 }
 
 public struct ProcessResult: Equatable {
@@ -182,7 +185,7 @@ public struct NoteContext: Equatable, Sendable {
     /// `summarise.verify_steps` on an Ollama target (`StepVerifier`, D059): the prompt asks for a quote per plan
     /// step and the note is checked. false = prompt and note byte-identical.
     public var verifySteps: Bool = false
-    /// `summarise.resolve_relative_dates` on an Ollama target: the prompt asks whether a spoken day was past or to come
+    /// `summarise.resolve_relative_dates` on an Ollama or downloaded model: the prompt asks whether a spoken day was past or to come
     /// (`SpokenDays`) and asks for each task's due day in the words spoken (`SpokenDue`). false = byte-identical.
     public var spokenDays: Bool = false
     /// Facts-first only: write a ledger of at most this many rows and put the notes first in priority
@@ -1037,10 +1040,8 @@ public enum Pipeline {
             context.pinOwnerName = config.summarise.nameCheck
             context.wholeTranscript = clean
             // D059: only the Ollama prompt asks for the quotes, so only its notes are checked.
-            if case .ollama = target {
-                context.verifySteps = config.summarise.verifySteps
-                context.spokenDays = config.summarise.resolveRelativeDates
-            }
+            if case .ollama = target { context.verifySteps = config.summarise.verifySteps }
+            context.spokenDays = target.readsSpokenDays && config.summarise.resolveRelativeDates
             // #6759: "transcribed in N parts" and any part that is missing, whatever engine ran.
             context.summaryNotes += (result[LongRecording.notesKey] as? [String]) ?? []
             // Key moments (#2950) are the owner's own live markers: they belong in every note, also the

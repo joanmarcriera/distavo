@@ -75,6 +75,18 @@ public struct SummaryRequest: Sendable {
     public var template: SummaryTemplate?
     /// Typed scratchpad notes (#2949); part of the final prompt and its budget.
     public var scratchpad: ScratchpadNotes?
+    /// The same rules as on the Ollama path (`NoteContext`): who is who from the greetings of the whole meeting, and the days
+    /// people name. Apple's model keeps them off: its window is too small. false = prompt byte-identical.
+    public var pinOwnerName = false
+    public var spokenDays = false
+
+    /// What the final prompt says besides the template and the transcript, for the budget.
+    var extraInstructions: String? {
+        guard pinOwnerName || spokenDays else { return endOfTurnBlock }
+        return (pinOwnerName ? OwnerName.promptBlock(noteOwner) + Greetings.promptBlock(
+            transcript, owner: noteOwner.trimmingCharacters(in: .whitespacesAndNewlines), ownerSpeaker: userSpeaker) : "")
+            + (spokenDays && meetingDate != nil ? SpokenDays.promptRule : "") + (endOfTurnBlock ?? "")
+    }
 
     public init(transcript: String, noteOwner: String, userSpeaker: String,
                 participants: String? = nil, style: Prompt.Style = .classic,
@@ -110,7 +122,7 @@ public enum SummaryDriver {
             EmbeddedSummaryBudget.final(
                 contextSize: contextSize, noteOwner: request.noteOwner,
                 userSpeaker: request.userSpeaker, style: request.style,
-                extraInstructions: request.endOfTurnBlock, noteLanguage: request.noteLanguage,
+                extraInstructions: request.extraInstructions, noteLanguage: request.noteLanguage,
                 customInstruction: request.customInstruction, glossary: request.glossary, calendarAttendees: request.calendarAttendees,
                 template: t, scratchpad: request.scratchpad).transcriptTokens
         }
@@ -151,7 +163,7 @@ public enum SummaryDriver {
         let finalBudget = EmbeddedSummaryBudget.final(
             contextSize: contextSize, noteOwner: request.noteOwner,
             userSpeaker: request.userSpeaker, style: request.style,
-            extraInstructions: request.endOfTurnBlock, noteLanguage: request.noteLanguage,
+            extraInstructions: request.extraInstructions, noteLanguage: request.noteLanguage,
             customInstruction: request.customInstruction,
             glossary: request.glossary, calendarAttendees: request.calendarAttendees, template: request.template, scratchpad: request.scratchpad)
         let mapBudget = EmbeddedSummaryBudget.map(contextSize: contextSize)
@@ -159,7 +171,7 @@ public enum SummaryDriver {
         let plan = EmbeddedSummaryPlanner.plan(
             transcript: request.transcript, contextSize: contextSize,
             noteOwner: request.noteOwner, userSpeaker: request.userSpeaker,
-            style: request.style, extraInstructions: request.endOfTurnBlock, noteLanguage: request.noteLanguage,
+            style: request.style, extraInstructions: request.extraInstructions, noteLanguage: request.noteLanguage,
             customInstruction: request.customInstruction,
             glossary: request.glossary, calendarAttendees: request.calendarAttendees, template: request.template, scratchpad: request.scratchpad)
 
@@ -274,7 +286,8 @@ public enum SummaryDriver {
             userSpeaker: request.userSpeaker, participants: request.participants,
             style: request.style, meetingDate: request.meetingDate,
             noteLanguage: request.noteLanguage, customInstruction: request.customInstruction,
-            glossary: request.glossary, calendarAttendees: request.calendarAttendees, template: request.template, scratchpad: request.scratchpad)
+            glossary: request.glossary, calendarAttendees: request.calendarAttendees, template: request.template, scratchpad: request.scratchpad,
+            pinOwnerName: request.pinOwnerName, spokenDays: request.spokenDays, wholeTranscript: request.transcript)
         guard let block = request.endOfTurnBlock?.trimmingCharacters(in: .whitespacesAndNewlines),
               !block.isEmpty else { return prompt }
         return prompt + "\n" + block + "\n"
@@ -296,7 +309,7 @@ public enum SummaryDriver {
         let budget = EmbeddedSummaryBudget.final(
             contextSize: contextSize, noteOwner: request.noteOwner,
             userSpeaker: request.userSpeaker, style: request.style,
-            extraInstructions: request.endOfTurnBlock, noteLanguage: request.noteLanguage,
+            extraInstructions: request.extraInstructions, noteLanguage: request.noteLanguage,
             customInstruction: request.customInstruction,
             glossary: request.glossary, calendarAttendees: request.calendarAttendees, template: request.template, scratchpad: request.scratchpad)
         // No room for the notes at all: stop rather than prompt with an empty transcript.

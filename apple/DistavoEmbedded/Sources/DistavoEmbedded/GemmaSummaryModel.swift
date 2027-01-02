@@ -492,6 +492,7 @@ public enum GemmaSummariser {
         customInstruction: String? = nil,
         glossary: [String] = [], calendarAttendees: [String] = [], template: SummaryTemplate? = nil,
         scratchpad: ScratchpadNotes? = nil,
+        pinOwnerName: Bool = false, spokenDays: Bool = false,
         onProgress: (@Sendable (String) -> Void)? = nil,
         root: URL = EmbeddedModelStore.modelsDirectory,
         manager: SummaryModelManager = .shared
@@ -504,7 +505,7 @@ public enum GemmaSummariser {
                 userSpeaker: userSpeaker, participants: participants, style: style,
                 meetingDate: meetingDate, noteLanguage: noteLanguage,
                 customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees, template: template, scratchpad: scratchpad,
-                onProgress: onProgress,
+                pinOwnerName: pinOwnerName, spokenDays: spokenDays, onProgress: onProgress,
                 root: root, manager: manager)
         }
     }
@@ -532,7 +533,7 @@ public enum GemmaSummariser {
         style: Prompt.Style, meetingDate: Date?, noteLanguage: String?,
         customInstruction: String?,
         glossary: [String], calendarAttendees: [String], template: SummaryTemplate?, scratchpad: ScratchpadNotes?,
-        onProgress: (@Sendable (String) -> Void)?,
+        pinOwnerName: Bool, spokenDays: Bool, onProgress: (@Sendable (String) -> Void)?,
         root: URL, manager: SummaryModelManager
     ) async throws -> String {
         let model = EmbeddedSummaryModelCatalog.model(id: modelID)
@@ -549,7 +550,7 @@ public enum GemmaSummariser {
             Task { await ModelCoordinator.shared.report(message) }
         }
 
-        let request = SummaryRequest(
+        var request = SummaryRequest(
             transcript: transcript, noteOwner: noteOwner, userSpeaker: userSpeaker,
             participants: participants, style: style, meetingDate: meetingDate,
             noteLanguage: noteLanguage,
@@ -559,6 +560,7 @@ public enum GemmaSummariser {
                 withHighlights: scratchpad?.isEmpty == false),
             customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees, template: template,
             scratchpad: scratchpad)
+        request.pinOwnerName = pinOwnerName; request.spokenDays = spokenDays
         do {
             let raw = try await SummaryDriver.run(request, generator: generator, onProgress: report)
             LocalSummaryFailureTracker.shared.noteSuccess(model: model.id)
@@ -618,6 +620,6 @@ public enum GemmaPipelineRoute {
             meetingDate: context.meetingDate, noteLanguage: context.noteLanguage,
             customInstruction: context.customInstruction,
             glossary: context.glossary, calendarAttendees: context.calendarAttendees, template: context.template,
-            scratchpad: context.scratchpad, root: root, manager: manager)
+            scratchpad: context.scratchpad, pinOwnerName: context.pinOwnerName, spokenDays: context.spokenDays, root: root, manager: manager)
     }
 }

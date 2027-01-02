@@ -1,5 +1,10 @@
 # Distavo → Setapp: submission packet (index)
 
+> **State on 31 Dec 2026.** Setapp accepted Distavo for single-app sale ($29 once, no trial), not for the membership. The account, the app ID
+> `uk.co.riera.distavo-setapp`, the price and the policy links are in place. The framework (5.6.0, Swift package) is in the Setapp target:
+> `apple/project.yml`, `apple/configs/Setapp.xcconfig`, `apple/Sources/Distavo/Core/SetappEdition.swift`. Listing texts: `LISTING_DRAFT.md`.
+> Where the older text below differs, this note is right.
+
 Status as of 2026-10-25, for Distavo 1.20.0 (build 23). **Nothing is submitted.** Setapp
 application, vendor dashboard, SDK/public key and the upload are Marc's (human account steps).
 Channel: Single App Distribution, USD 29 one-off (`docs/setapp-submission.md` §1); Membership was
@@ -38,9 +43,10 @@ declined by MacPaw on 2026-09-07. KYC submitted 2026-09-17; vendor dashboard not
 | # | File | Size |
 |---|---|---|
 | 1 | `apple/metadata/screenshots/setapp/01-menu.png` | 2560×1600 |
-| 2 | `apple/metadata/screenshots/setapp/02-watch.png` | 2560×1600 |
-| 3 | `apple/metadata/screenshots/setapp/03-engines.png` | 2560×1600 |
-| 4 | `apple/metadata/screenshots/setapp/04-note.png` | 2560×1600 |
+| 2 | `apple/metadata/screenshots/setapp/02-note.png` | 2560×1600 |
+| 3 | `apple/metadata/screenshots/setapp/03-languages.png` | 2560×1600 |
+| 4 | `apple/metadata/screenshots/setapp/04-recorder.png` | 2560×1600 |
+| 5 | `apple/metadata/screenshots/setapp/05-queue.png` | 2560×1600 |
 
 Optional 5th: a Notes window shot (`docs/screenshots/1.18-notes-window/01-notes-window.jpg` is
 1400×1050, 4:3, so it does not meet 16:10; re-capture before use, synthetic content only, see

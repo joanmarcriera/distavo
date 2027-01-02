@@ -97,6 +97,15 @@ check "AppStore xcconfig does not define EDITION_DIRECT or DONATE_ENABLED" \
   bash -c '! grep -E "EDITION_DIRECT|DONATE_ENABLED" apple/configs/AppStore.xcconfig | grep -v "^ *//" | grep -q .'
 check "Setapp xcconfig does not define EDITION_DIRECT" \
   bash -c '! grep -E "EDITION_DIRECT" apple/configs/Setapp.xcconfig | grep -v "^ *//" | grep -q .'
+# Setapp's framework may only be linked into the Setapp target.
+if awk '/^ *#/{next} /^  Distavo:/{t=1;next} /^  Distavo-AppStore:/{t=1;next} /^  [A-Za-z]/{t=0} t && /Setapp/{f=1} END{exit !f}' <(sed -n '/^targets:/,/^schemes:/p' apple/project.yml); then
+  fail "project.yml lists Setapp in the Direct or App Store target block"
+else
+  ok "project.yml: no Setapp framework in Direct / App Store target blocks"
+fi
+for key in NSMicrophoneUsageDescription NSAudioCaptureUsageDescription NSUpdateSecurityPolicy; do
+  check "Setapp-Info.plist has $key" /usr/libexec/PlistBuddy -c "Print :$key" apple/Setapp-Info.plist
+done
 # The one-time unlock (docs/unlock-design.md): in the App Store edition only, switched on by its release workflow.
 check "the App Store release switches the unlock on" grep -q "DISTAVO_UNLOCK=YES xcodegen generate" .github/workflows/release-appstore.yml
 check "no other release workflow switches the unlock on" \
@@ -152,6 +161,11 @@ for edition in Direct Setapp AppStore; do
     strings -a "$BIN" >"$STR"
     grep -qiE "lemonsqueezy|github\.com/sponsors" "$STR" && fail "AppStore binary has a donate link" || ok "AppStore binary: no donate link"
     grep -q "Run in Terminal" "$STR" && fail "AppStore binary has the Run in Terminal helper" || ok "AppStore binary: no Run in Terminal helper"
+  fi
+  if [[ "$edition" == Setapp ]]; then
+    [[ -f "$APP/Contents/Resources/setappPublicKey.pem" ]] && ok "Setapp has its public key" || fail "Setapp lost setappPublicKey.pem"
+  else
+    [[ -e "$APP/Contents/Resources/setappPublicKey.pem" ]] && fail "$edition contains Setapp's key" || ok "$edition: no Setapp key"
   fi
   # Day mode (docs/day-mode.md) ships in the Direct edition only. Every file of Contents/MacOS is read: a
   # Debug build keeps the app's code in Distavo.debug.dylib, not in the launcher binary.

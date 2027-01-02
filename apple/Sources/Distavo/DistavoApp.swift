@@ -14,6 +14,9 @@ struct DistavoApp: App {
         _controller = StateObject(wrappedValue: c)
         // App Intents are instantiated by the system; they reach the controller here.
         AutomationHub.shared.controller = c
+        #if EDITION_SETAPP
+        SetappEdition.start()
+        #endif
     }
 
     var body: some Scene {

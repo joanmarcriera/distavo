@@ -9,3 +9,7 @@ INFOPLIST_FILE = Setapp-Info.plist
 ASSETCATALOG_COMPILER_STANDALONE_ICON_BEHAVIOR = All
 // Absolute — must not inherit Direct's DONATE_ENABLED (see Direct.xcconfig).
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = EDITION_SETAPP
+// Setapp's framework is a static library. Without these the linker drops it, or a notarised copy asks for an account.
+OTHER_LDFLAGS = $(inherited) -force_load "$(BUILT_PRODUCTS_DIR)/libSetapp.a"
+STRIP_SWIFT_SYMBOLS = NO
+ENABLE_DEBUG_DYLIB = NO

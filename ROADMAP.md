@@ -39,3 +39,9 @@ Each phase's exact commands and credential prerequisites are in the
 distribution checklist.
 
 <!-- Reconciled 2026-09-24 by Claude: 12 tasks matched, 0 created, 2 marked done in Vikunja project 18 -->
+
+## Ideas to check
+
+- **Live Catalan and Spanish text:** `projecte-aina/stt_ca-es_conformer_transducer_large` (CC BY 4.0, needs a credit). On 30
+  public read-aloud clips per language, word errors were 4.7% in Catalan, 4.0% in Spanish and 85.7% in English (2 Jan 2027).
+  Not tried on real meetings, and it would have to be converted for the Mac. Look at it after 1.29.0.

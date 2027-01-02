@@ -23,6 +23,10 @@ final class RelativeDatesTests: XCTestCase {
     func testToday() { assertLine("Call the supplier today", "Call the supplier today (Wed 18 Nov 2026)") }
     func testYesterdayInSpanish() { assertLine("Lo mandó ayer", "Lo mandó ayer (Tue 17 Nov 2026)") }
     func testBareWeekday() { assertLine("Oskar sends the numbers by Friday", "Oskar sends the numbers by Friday (Fri 20 Nov 2026)") }
+    /// Seen in a real note: "Tuesday (Tue 5 Jan 2027), January 19th". The line already names its date.
+    func testAnOrdinalAfterTheMonthIsAlreadyADate() {
+        for line in ["Meet on Tuesday, January 19th, at ten", "Send it Monday, December 1st"] { assertLine(line, line) }
+    }
     func testSameWeekdayIsAmbiguous() {
         assertLine("Review on Wednesday", "Review on Wednesday (Wed 18 or Wed 25 Nov 2026?)")
     }

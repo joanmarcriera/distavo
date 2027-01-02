@@ -21,12 +21,30 @@ extension WatcherController {
 
     /// The command that gets the model, while a transcript waits and only Ollama can write its note. nil = no steps.
     var ollamaCommandNeeded: String? {
-        OllamaSetup.showsSteps(config: config, transcriptsWaiting: transcriptsWaiting.count, onDeviceOffered: offersOnDeviceNotes)
+        guard !writesAWaitingNote else { return nil }
+        return OllamaSetup.showsSteps(config: config, transcriptsWaiting: transcriptsWaiting.count, onDeviceOffered: offersOnDeviceNotes)
             ? OllamaSetup.pullCommand(for: config) : nil
     }
 
+    /// Ollama answered and is at work on a waiting note: nothing to install any more. A look that finds no Ollama, or no model,
+    /// ends within a few seconds, and must not make the steps blink once a minute.
+    private var writesAWaitingNote: Bool {
+        guard let store = store() else { return false }
+        return transcriptsWaiting.contains { store.processingStartedAt($0).map { Date().timeIntervalSince($0) > 5 } ?? false }
+    }
+
+    /// The Ollama on another computer that the waiting notes need, while it does not answer.
+    var remoteOllamaNeeded: String? {
+        guard !transcriptsWaiting.isEmpty, !writesAWaitingNote, !offersOnDeviceNotes else { return nil }
+        return OllamaSetup.remoteServer(for: config)
+    }
+
+    /// A note Distavo wrote. Not `hasLastNote`: a notes folder may hold other people's Markdown, such as an Obsidian vault.
+    private var hasOwnNote: Bool { store()?.hasWrittenANote ?? false }
+
     /// Apple Intelligence could write the notes here and is switched off, or its model is still downloading.
     var appleIntelligenceHint: String? {
+        guard !UserDefaults.standard.bool(forKey: Self.declinedKey) else { return nil }   // "No Thanks": no offer comes
         switch EmbeddedSummariser.unavailableReason() {
         case .appleIntelligenceNotEnabled:
             return "Or turn on Apple Intelligence in System Settings. This window then offers to write the notes with it."
@@ -38,8 +56,8 @@ extension WatcherController {
 
     /// Once, for a person with no note yet: open the queue, where the way to get the note is (`OllamaSetup`).
     func openQueueForFirstNote() {
-        guard offersOnDeviceNotes || ollamaCommandNeeded != nil,
-              OllamaSetup.opensQueue(hasANote: hasLastNote, openedBefore: UserDefaults.standard.bool(forKey: Self.queueOpenedKey),
+        guard offersOnDeviceNotes || ollamaCommandNeeded != nil || remoteOllamaNeeded != nil,
+              OllamaSetup.opensQueue(hasANote: hasOwnNote, openedBefore: UserDefaults.standard.bool(forKey: Self.queueOpenedKey),
                                      isRecording: capture.isRecording) else { return }
         UserDefaults.standard.set(true, forKey: Self.queueOpenedKey)
         showProcessingQueue()

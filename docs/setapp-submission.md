@@ -38,7 +38,11 @@ Sources: [Membership revenue](https://docs.setapp.com/docs/setapp-membership-rev
 
 ### Pricing (decided 2026-09-06)
 
-**$29 USD, one-time, perpetual, all updates included.** Set live on the Mac App
+**From 1.29.0: free download with 10 free notes, then $29 once for unlimited notes** (decided 2026-12-31,
+`docs/unlock-design.md`). The Setapp edition includes everything from the start: no limit, no purchase and no price
+in the app, as [Setapp requires](https://docs.setapp.com/docs/preparing-your-application-for-setapp).
+
+Before that, decided 2026-09-06: **$29 USD, one-time, perpetual, all updates included.** Set live on the Mac App
 Store on 2026-09-06 (it had been listed free since launch), and stated on
 distavo.com so every channel agrees. Setapp asked for the price on 2026-07-24 and
 will not progress a listing without one.
@@ -54,10 +58,8 @@ Two things to keep in mind when talking to Setapp:
   pitch is that meetings never leave your machines, being auditable is the point.
   This is disclosed to Setapp rather than left to be discovered.
 - Under **Setapp Membership** you are paid for *usage* weighted by price tier, not
-  per download. Distavo still needs a self-hosted WhisperX server for
-  transcription, which most Setapp members will not run, so expect little revenue
-  until there is an on-device transcription path. The on-device summariser added in
-  1.10.0 is the first half of that.
+  per download. Transcription runs on the Mac.
+  Summaries need Ollama, Apple Intelligence or the optional on-device model.
 
 ---
 

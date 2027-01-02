@@ -42,6 +42,9 @@ fi
 # Source-only files never go to the web root.
 EXCLUDES=(--include='assets/example-note*.md' --exclude='*.sh' --exclude='*.py' --exclude='*.md' --exclude='.DS_Store' --exclude='__pycache__')
 
+# A page only its owner can read is a 403 on the site (1 Jan 2027).
+chmod -R a+rX "$HERE"
+
 if [ "$GO" -eq 1 ]; then
   echo "== copying ops/site to the target (--go)"
   rsync -a "${EXCLUDES[@]}" "$HERE/" "$TARGET/"

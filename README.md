@@ -1,6 +1,6 @@
 # Distavo
 
-**Website:** [distavo.com](https://distavo.com) · **[Mac App Store](https://apps.apple.com/app/id6785437932)** (one payment) · **[Free download](https://github.com/joanmarcriera/distavo/releases/latest)** (same MIT code)
+**Website:** [distavo.com](https://distavo.com) · **[Mac App Store](https://apps.apple.com/app/id6785437932)** (free download, 10 free notes, then one payment) · **[Free download](https://github.com/joanmarcriera/distavo/releases/latest)** (same MIT code)
 
 ![CI](https://github.com/Joanmarcriera/distavo/actions/workflows/ci.yml/badge.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -140,9 +140,11 @@ MIT — see [LICENSE](LICENSE).
 
 ## Support
 
-Distavo costs **$29 on the [Mac App Store](https://apps.apple.com/app/distavo/id6785437932)** —
-a one-time purchase, no subscription, all future updates included. That is the convenient way to
-buy it: sandboxed, auto-updating, and it funds the work.
+Distavo is a **free download on the [Mac App Store](https://apps.apple.com/app/distavo/id6785437932)**.
+Recording and transcription are free without limit, and so are your first 10 notes. After that,
+**$29 once** unlocks unlimited notes: no subscription, all future updates included. That is the
+convenient way to buy it: sandboxed, auto-updating, and it funds the work. Whoever had the App Store
+version before 1.29.0 keeps everything.
 
 The app is also MIT-licensed, so the notarized direct DMG on
 [GitHub Releases](https://github.com/joanmarcriera/distavo/releases) stays free, and you can always

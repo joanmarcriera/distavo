@@ -60,17 +60,10 @@
     <h2>What the check can't tell you</h2>
     <p>It looks about twice a second, so a very short connection can be missed. It shows where an app connected, not what it sent. It watches Ollama and LM Studio only, and it isn't legal advice.</p>
 
-    <h2>Do you want the rest of the guide?</h2>
-    <p>This is one chapter of "Private AI on your Mac", a 38-page guide for people who work with client data. The other nine cover choosing a model for your Mac's memory, letters and summaries, long documents, meeting notes, and what to tell clients. It is written but not on sale yet, and it will cost £12.99. Leave your address and we'll write once, when it goes on sale.</p>
-    <form id="signup" class="signup">
-      <label for="email">Your email address</label>
-      <input id="email" name="email" type="email" autocomplete="email" required>
-      <p class="trap" aria-hidden="true"><label for="company">Leave this empty</label><input id="company" name="company" tabindex="-1" autocomplete="off"></p>
-      <div><button id="send" class="button primary" type="submit">Tell me when it's on sale</button></div>
-      <p id="status" role="status"></p>
-      <p>Marc Riera, the maker of Distavo, keeps your address only to write to you about this guide. To be removed, reply to any message, or ask through the <a href="/feedback/">feedback form</a> with the same address. If the guide never goes on sale, the list is deleted. More in the <a href="/privacy/">privacy policy</a>.</p>
-    </form>
-    <noscript><p>The form needs JavaScript. The chapter and the script above don't.</p></noscript>
+    <h2>The rest of the guide</h2>
+    <p>This is one chapter of "Private AI on your Mac", a 38-page guide for people who work with client data. The other nine cover choosing a model for your Mac's memory, letters and summaries, long documents, meeting notes, and what to tell clients. You also get the check script, six tested prompts and a privacy record to print.</p>
+    <p><a class="button primary" href="https://payhip.com/b/i3Z6H">Get the guide, £12.99 plus VAT</a></p>
+    <p>Sold by Riera Technologies through Payhip, which adds your country's VAT at checkout. Not useful? Write within 14 days and you'll be refunded. We tested on one Mac with 48 GB of memory, and AI did much of the drafting.</p>
 
     <h2>Meeting notes without the setup</h2>
     <p>Distavo is a Mac app that records a meeting, transcribes it on your Mac and has a model of your choice write the note. <a href="/">See how it works</a>.</p>
@@ -88,31 +81,5 @@
     </div>
   </footer>
 
-<script>
-  // Sends the address to the guide's own n8n webhook.
-  const WEBHOOK = "https://n8n.joanmarcriera.es/webhook/distavo-guide";
-  const form = document.getElementById('signup');
-  const button = document.getElementById('send');
-  const status = document.getElementById('status');
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    button.disabled = true;
-    status.textContent = 'Sending…';
-    try {
-      const reply = await fetch(WEBHOOK, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: form.email.value.trim(), honeypot: form.company.value,
-                               list: 'private-ai-mac', ts: new Date().toISOString() })
-      });
-      if (!reply.ok) throw new Error('HTTP ' + reply.status);
-      form.reset();
-      status.textContent = "Thank you. We'll write when there is news about the guide.";
-    } catch (error) {
-      status.textContent = "That didn't go through. Please try again later.";
-    }
-    button.disabled = false;
-  });
-</script>
 </body>
 </html>

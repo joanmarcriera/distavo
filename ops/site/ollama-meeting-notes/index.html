@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ollama meeting notes on a Mac: local transcription</title>
+  <meta name="description" content="Make meeting notes with Ollama on a Mac: local transcription, which model to pull, how to connect Distavo and what the note contains.">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="canonical" href="https://distavo.com/ollama-meeting-notes/">
+  <meta property="og:title" content="Ollama meeting notes on a Mac: local transcription">
+  <meta property="og:description" content="Make meeting notes with Ollama on a Mac: local transcription, which model to pull, how to connect Distavo and what the note contains.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://distavo.com/ollama-meeting-notes/">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <nav class="nav" aria-label="Primary">
+      <a class="brand" href="/"><span class="brand-mark"></span><span>Distavo</span></a>
+      <div class="nav-links">
+        <a class="nav-buy" href="https://apps.apple.com/us/app/distavo/id6785437932">Mac App Store</a>
+        <a href="/">Home</a>
+        <a href="/support/">Support</a>
+        <a href="/privacy/">Privacy</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main" class="page-main">
+    <span class="eyebrow" style="color: var(--muted); border-color: var(--line)">How-to</span>
+    <h1>Ollama meeting notes on a Mac.</h1>
+    <p>A note needs Ollama (free) or Apple Intelligence on macOS 26 or later (opt-in preview, not for Catalan). This page uses Ollama.</p>
+    <p><a class="button primary" href="https://apps.apple.com/us/app/distavo/id6785437932">Get it on the Mac App Store</a></p>
+
+    <h2>What it does</h2>
+    <p>Distavo is a Mac menu bar app. You record a meeting, or drop a recording into a folder it watches. It transcribes the audio on your Mac and separates the speakers. Then it sends the transcript to Ollama, which writes the note. Ollama can run on the same Mac or on another computer on your network, so nothing has to go to a cloud service. Once the models are downloaded and Ollama runs on the same Mac, you can do all of this offline.</p>
+
+    <h2>1. Install Ollama</h2>
+    <p>Download it from <a href="https://ollama.com/download">ollama.com/download</a> and open it. It is free.</p>
+
+    <h2>2. Pull a model</h2>
+    <p>Pick by the memory in the Mac that runs Ollama, then run one command in Terminal:</p>
+    <ul class="list">
+      <li>16 GB: <code>ollama pull gemma4:e4b</code></li>
+      <li>24 GB: <code>ollama pull gemma4:12b</code></li>
+      <li>32 GB: <code>ollama pull gemma4:26b</code></li>
+    </ul>
+    <p>These are suggestions, not guarantees. <a href="/setup/">The setup page</a> gives each download size and its source.</p>
+
+    <h2>3. Connect Distavo</h2>
+    <p>In Distavo's Settings, find the Ollama server fields. For Ollama on the same Mac the address is <code>http://127.0.0.1:11434</code>. In "Server model", type the exact name you pulled. A new install expects <code>gemma4:26b</code>, so change it if you pulled another one. For another computer, type its address and allow Local Network access when macOS asks. By default Ollama only answers on its own computer, so on that computer set <code>OLLAMA_HOST</code> to open it to your network (see the <a href="https://github.com/ollama/ollama/blob/main/docs/faq.mdx">Ollama FAQ</a>), and only on a network you trust. Then press Test connection in the Connections settings.</p>
+
+    <h2>What a note contains</h2>
+    <p>The note is a Markdown file in a folder you choose. With the standard layout it has:</p>
+    <ul class="list">
+      <li>the speakers, and a list of facts with the words from the transcript;</li>
+      <li>a summary and the context of the meeting;</li>
+      <li>the people, organisations, technical scope and dates mentioned;</li>
+      <li>decisions, and a table of actions with owner and deadline;</li>
+      <li>open questions, risks and possible transcription mistakes.</li>
+    </ul>
+    <p>Other templates give other sections. See <a href="/assets/example-note.md">an example note</a>, made from an invented test script.</p>
+
+    <h2>When the server is off</h2>
+    <p>Your recording is kept and waits. It is not transcribed or summarised until a summary engine is available. When Ollama is reachable again, Distavo processes it. If you use a server on your network, you can also allow Ollama on your own Mac as a fallback in Settings.</p>
+
+    <h2>Without a server</h2>
+    <p>On macOS 26 or later you can switch on Apple Intelligence instead. It is a preview, it does not work for Catalan, and notes of long meetings are less detailed. The free direct download from GitHub also offers a larger on-device model (Gemma). The Mac App Store edition does not have it.</p>
+
+    <h2>Requirements</h2>
+    <ul class="list">
+      <li>macOS 14 or later. The built-in recorder needs macOS 14.4 or later.</li>
+      <li>Apple Silicon for on-device transcription.</li>
+      <li>16 GB of memory or more for the Catalan and Spanish models.</li>
+    </ul>
+
+    <h2>Honest limits</h2>
+    <ul class="list">
+      <li>A model writes the note, so read it before you send it. Dates, names and who does what can be wrong.</li>
+      <li>A smaller model is faster and less accurate.</li>
+      <li>The first transcription downloads a model, so do one while you are online.</li>
+      <li>The app is in English.</li>
+      <li>Ask everyone before you record. In some places it is the law.</li>
+    </ul>
+
+    <p><a class="button primary" href="https://apps.apple.com/us/app/distavo/id6785437932">Get it on the Mac App Store</a></p>
+    <p>One payment of $29, £29 or 35 €, no subscription.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Distavo how-to. Ollama is a separate project, and we are not connected with it.</span>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/setup/">Setup</a>
+        <a href="/private-ai-mac/">Is your local AI private?</a>
+        <a href="/support/">Support</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="https://github.com/joanmarcriera/distavo">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

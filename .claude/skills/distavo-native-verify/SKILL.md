@@ -68,11 +68,9 @@ present — check the `.debug.dylib` (or build Release).
 → **Updates** section are all compiled out of the App Store / Setapp builds, so a screenshot taken
 from a Direct build must never be uploaded to those listings. See `docs/setapp/ASSETS_CHECKLIST.md`.
 
-**Gotcha — URL constants are NOT gated, only the UI is.** `Links.donateURLString` and
-`Links.feedbackURLString` are plain `static let`s, so the strings appear in every edition's
-binary as unreachable dead data. That is fine and already shipped: the App-Store-reviewed 1.9.1
-binary contains the Lemon Squeezy URL. Assert on the **menu label** ("Support Distavo",
-"Send Feedback"), not the URL.
+**Gotcha — URL constants.** `Links.donateURL` is compiled out of the App Store and Setapp builds since 1.29.0, and
+`ops/pre-tag-check.sh` checks it. `Links.feedbackURLString` is a plain `static let`, so that string is in every
+edition's binary as unreachable data: assert on the **menu label** ("Send Feedback"), not the URL.
 
 **Gotcha — CI never fires automatically.** `.github/workflows/ci.yml` is `workflow_dispatch` only
 (push/PR triggers were removed to stop burning Actions minutes). Run the three loops above

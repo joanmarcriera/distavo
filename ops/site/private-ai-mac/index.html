@@ -31,7 +31,7 @@
     <span class="eyebrow" style="color: var(--muted); border-color: var(--line)">Free chapter</span>
     <h1>Is the AI on your Mac really private?</h1>
     <p>Ollama and LM Studio run AI on your own Mac. That tells you where the thinking happens. It doesn't tell you who else can reach the AI, or what else the app connects to. You can check all of it in about ten minutes.</p>
-    <p><a class="button primary" href="/private-ai-mac/prove-nothing-leaves-your-mac.pdf">Read the free chapter (PDF, 4 pages)</a></p>
+    <p><a class="button primary" href="/private-ai-mac/prove-nothing-leaves-your-mac.pdf">Read the free chapter (PDF, 5 pages)</a></p>
     <p><a href="/private-ai-mac/private-check.zip">Download the check script</a>, or <a href="/private-ai-mac/private-check.txt">read it first</a>. It changes nothing and needs no administrator password.</p>
 
     <h2>What one everyday Mac showed</h2>
@@ -52,7 +52,7 @@
     <h2>The two quick fixes</h2>
     <ul class="list">
       <li>To close Ollama to other devices, open its Settings and switch off "Expose Ollama to the network". Then quit Ollama and open it again.</li>
-      <li>To switch cloud models off, set <code>"disable_ollama_cloud": true</code> in <code>~/.ollama/server.json</code> and restart Ollama. This is in the <a href="https://docs.ollama.com/faq">Ollama FAQ</a>.</li>
+      <li>To switch cloud models off, open the same Settings and switch off "Cloud". Then quit Ollama and open it again. The <a href="https://docs.ollama.com/faq">Ollama FAQ</a> also gives a way to do it with a settings file.</li>
     </ul>
     <p>In our tests, a server with cloud allowed contacted ollama.com at every one of four starts. With cloud switched off, we saw no outside connection in three starts.</p>
 
@@ -60,14 +60,14 @@
     <p>It looks about twice a second, so a very short connection can be missed. It shows where an app connected, not what it sent. It watches Ollama and LM Studio only, and it isn't legal advice.</p>
 
     <h2>Do you want the rest of the guide?</h2>
-    <p>This is one chapter of a planned guide, "Private AI on your Mac", for people who work with client data. The other nine would cover choosing a model for your Mac's memory, letters and summaries, long documents, meeting notes, and what to tell clients. The planned price is US$24. We'll write it if enough people want it.</p>
+    <p>This is one chapter of "Private AI on your Mac", a 38-page guide for people who work with client data. The other nine cover choosing a model for your Mac's memory, letters and summaries, long documents, meeting notes, and what to tell clients. It is written but not on sale yet, and it will cost £12.99. Leave your address and we'll write once, when it goes on sale.</p>
     <form id="signup" class="signup">
       <label for="email">Your email address</label>
       <input id="email" name="email" type="email" autocomplete="email" required>
       <p class="trap" aria-hidden="true"><label for="company">Leave this empty</label><input id="company" name="company" tabindex="-1" autocomplete="off"></p>
-      <div><button id="send" class="button primary" type="submit">Tell me when it's ready</button></div>
+      <div><button id="send" class="button primary" type="submit">Tell me when it's on sale</button></div>
       <p id="status" role="status"></p>
-      <p>Marc Riera, the maker of Distavo, keeps your address only to write to you about this guide. To be removed, reply to any message, or ask through the <a href="/feedback/">feedback form</a> with the same address. If the guide isn't made, the list is deleted. More in the <a href="/privacy/">privacy policy</a>.</p>
+      <p>Marc Riera, the maker of Distavo, keeps your address only to write to you about this guide. To be removed, reply to any message, or ask through the <a href="/feedback/">feedback form</a> with the same address. If the guide never goes on sale, the list is deleted. More in the <a href="/privacy/">privacy policy</a>.</p>
     </form>
     <noscript><p>The form needs JavaScript. The chapter and the script above don't.</p></noscript>
 

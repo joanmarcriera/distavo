@@ -1,0 +1,2 @@
+• Fälligkeiten werden zuverlässiger berechnet: „Freitagnachmittag“, „bis Ende des Monats“ und Ähnliches ergeben den richtigen Tag, in der Sprache der Besprechung.
+• Unter Settings, General steht, dass in deiner Kopie alles enthalten ist. Wenn du Distavo gekauft hast, ändert sich für dich nichts.

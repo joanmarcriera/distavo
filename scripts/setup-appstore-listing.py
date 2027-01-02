@@ -300,6 +300,8 @@ def setup_review_detail(client: AscClient, version_id: str) -> None:
     notes_file = ROOT / "apple" / "metadata" / "review-notes.txt"
     if notes_file.exists():
         attrs["notes"] = notes_file.read_text().strip()
+        if len(attrs["notes"]) > 4000:  # Apple's limit
+            sys.exit(f"{notes_file.name}: {len(attrs['notes'])} characters, Apple takes 4000 at most")
     existing = client.get(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")
     if existing.get("data"):
         patch_missing(client, "appStoreReviewDetails", "/v1/appStoreReviewDetails",

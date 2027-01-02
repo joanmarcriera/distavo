@@ -11,7 +11,7 @@ enum FactsAtEnd {
         guard let start = lines.firstIndex(where: LedgerVerifier.isLedgerHeading),
               !lines[(start + 1)...].contains(where: LedgerVerifier.isLedgerHeading),
               !lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }),
-              let end = lines[(start + 1)...].firstIndex(where: { opensSection($0, level: level(lines[start])) })
+              let end = end(of: start, in: lines)
         else { return body }   // already last
         let ledger = lines[start..<end].joined(separator: "\n").trimmingCharacters(in: .newlines)
         lines.removeSubrange(start..<end)
@@ -24,9 +24,16 @@ enum FactsAtEnd {
 
     private static func level(_ line: String) -> Int { RelativeDates.isHeading(line) ? line.prefix { $0 == "#" }.count : 0 }
 
-    /// A heading of the ledger's level or above, or one the model wrote as a bold line; "### Money" inside the ledger is part of it.
-    private static func opensSection(_ line: String, level ledger: Int) -> Bool {
-        (1...max(ledger, 1)).contains(level(line))
-            || line.range(of: #"^\s*\*\*[^*|]+\*\*:?\s*$"#, options: .regularExpression) != nil
+    /// The line after the ledger that starts at `start`, or nil when it is the last section. It ends at a heading of its level
+    /// or above, or at one the model wrote as a bold line. "### Money", and "**Money**" with more facts under it, are part of it.
+    static func end(of start: Int, in lines: [String]) -> Int? {
+        let ledger = max(level(lines[start]), 1)
+        return lines.indices.dropFirst(start + 1).first { i in
+            if (1...ledger).contains(level(lines[i])) { return true }
+            guard lines[i].range(of: #"^\s*\*\*[^*|]+\*\*:?\s*$"#, options: .regularExpression) != nil else { return false }
+            let title = lines[i].trimmingCharacters(in: CharacterSet(charactersIn: " *:\t")).lowercased()
+            let next = lines[(i + 1)...].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+            return RelativeDates.isTaskHeading(title) || LedgerVerifier.Row(next) == nil && !next.hasPrefix("| Fact")
+        }
     }
 }

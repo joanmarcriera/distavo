@@ -26,9 +26,35 @@ enum SpokenDays {
     /// "next Monday" and its like can mean two days: left as they are.
     private static let next = #"(?<!\b(?:next|week on|próximo|proximo|próxima|proxima|proper|propera|nächsten|nächster|nächste|volgende|prossimo|prossima) )"#
 
+    /// "Thursday morning" in the languages the app reads; "mañana" and "Morgen" behind a weekday are this, not tomorrow.
+    private static let part = #"(?:morning|afternoon|evening|night|noon|lunchtime|(?:por|a|de) la (?:mañana|tarde|noche)|al matí|a la tarda|al vespre"#
+        + #"|matin|après-midi|soir|früh|morgen|vormittag|mittag|nachmittag|abend|ochtend|middag|avond|mattina|pomeriggio|sera|de manhã|à tarde|à noite)"#
+    /// Words that move the day to another week, or repeat it: "next week, on Thursday", "two weeks ago on Thursday", "every Monday".
+    private static let otherWeek = #"\b(?:weeks?|fortnight|ago|every|each|setman(?:a|es)|cada|semanas?|semaines?|chaque|wochen?|jede[nrs]?|week|weken|elke|iedere|settiman[ae]|ogni|todas? as|tots els|todos los|tous les)\b"#
+
+    /// The clause around the phrase speaks of another week.
+    private static func movesTheWeek(_ raw: String, _ phrase: Range<String.Index>) -> Bool {
+        let stop = CharacterSet(charactersIn: ".;|:!?()")
+        let before = raw[..<phrase.lowerBound].components(separatedBy: stop).last ?? ""
+        let after = raw[phrase.upperBound...].components(separatedBy: stop).first ?? ""
+        // Behind the day only what belongs to it: "Thursday (after the meeting) next week", not "..., then a busy week".
+        return before.range(of: otherWeek, options: [.regularExpression, .caseInsensitive]) != nil
+            || after.range(of: #"^,?(?: \p{L}+){0,3}? "# + otherWeek, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// `text` without the bracket the prompt asks for.
     static func withoutSide(_ text: String) -> String {
         text.replacingOccurrences(of: #"\s*\((?:before|after) the meeting\)"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    private static let englishDay = #"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|tomorrow)\b"#
+
+    static func hasEnglishDay(_ text: String) -> Bool { text.range(of: englishDay, options: [.regularExpression, .caseInsensitive]) != nil }
+
+    /// `text` without "last Thursday (before the meeting)" and its like.
+    static func withoutDay(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?:\b(?:last|coming) )?"# + englishDay + #"(?: \p{L}+)? \((?:before|after) the meeting\)"#, with: "",
+                                  options: [.regularExpression, .caseInsensitive])
     }
 
     /// `languages`: the meeting's and the note's; the model sometimes keeps the spoken name of the day. English always counts.
@@ -41,20 +67,21 @@ enum SpokenDays {
         let any = names.keys.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern).joined(separator: "|")
         guard let phrase = try? NSRegularExpression(
             pattern: next + #"\b(?:(?:the )?(last|coming) )?("# + any
-                + #")( (?:morning|afternoon|evening|night|noon|lunchtime))? \((before|after) the meeting\)"#,
+                + ")( " + part + #")? \((before|after) the meeting\)"#,
             options: [.caseInsensitive]) else { return note }
 
-        func resolved(_ raw: String) -> String {
+        func resolved(_ raw: String, task: Bool) -> String {
             var out = raw
             for m in phrase.matches(in: raw, range: NSRange(raw.startIndex..., in: raw)).reversed() {
                 func group(_ n: Int) -> String? { Range(m.range(at: n), in: raw).map { raw[$0].lowercased() } }
                 guard let all = Range(m.range, in: raw), let word = Range(m.range(at: 2), in: raw),
                       let day = names[raw[word].lowercased()] else { continue }
-                let before = group(4) == "before", which = group(1), part = group(3) ?? ""
+                let before = group(4) == "before", which = group(1), part = Range(m.range(at: 3), in: raw).map { String(raw[$0]) } ?? ""
                 // "coming Thursday (before the meeting)" contradicts itself.
                 if let which, (which == "last") != before { continue }
                 // "Send it on Thursday (before the meeting)" in a task may well be another meeting, still to come.
-                if before, which == nil, case .weekday = day, isTask(raw) { continue }
+                if before, which == nil, case .weekday = day, task { continue }
+                if case .weekday = day, movesTheWeek(raw, all) { continue }
                 guard let date = date(day, before: before, today: today, cal: cal) else { continue }
                 // The due field is read by machines (`ActionItems`): the date alone, when nothing else is said there.
                 if let due = raw.range(of: #"^\s*[-*] \[[ xX]\] .*\bdue:\s*"#, options: .regularExpression), due.upperBound <= all.lowerBound,
@@ -68,16 +95,21 @@ enum SpokenDays {
             return out
         }
 
-        var inFence = false, inLedger = false
-        return note.components(separatedBy: "\n").map { raw in
+        let lines = note.components(separatedBy: "\n")
+        let ledger = lines.firstIndex(where: LedgerVerifier.isLedgerHeading).map { $0..<(FactsAtEnd.end(of: $0, in: lines) ?? lines.count) }
+        var inFence = false, inTasks = false
+        return lines.enumerated().map { i, raw in
             if raw.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inFence.toggle(); return raw }
             if inFence { return raw }
-            if raw.hasPrefix("#") { inLedger = LedgerVerifier.isLedgerHeading(raw) }
+            if RelativeDates.isHeading(raw) {
+                inTasks = RelativeDates.isTaskHeading(raw.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces).lowercased())
+            }
+            let task = inTasks || isTask(raw)
             // A ledger row is fact | who | quote | ...: the quote is what was said, so the bracket goes and no date comes.
             var fields = raw.components(separatedBy: "|")
             let quote = raw.trimmingCharacters(in: .whitespaces).hasPrefix("|") ? 3 : 2
-            guard inLedger, fields.count > quote else { return resolved(raw) }
-            for i in fields.indices { fields[i] = i == quote ? withoutSide(fields[i]) : resolved(fields[i]) }
+            guard ledger?.contains(i) == true, fields.count > quote else { return resolved(raw, task: task) }
+            for i in fields.indices { fields[i] = i == quote ? withoutSide(fields[i]) : resolved(fields[i], task: false) }
             return fields.joined(separator: "|")
         }.joined(separator: "\n")
             // The model now and then writes a date after all; the bracket behind it says nothing more.

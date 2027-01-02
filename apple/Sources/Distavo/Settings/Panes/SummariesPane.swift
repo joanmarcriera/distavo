@@ -35,7 +35,7 @@ struct SummariesPane: View {
         Section("Ollama server") {
             HStack {
                 TextField("Server Ollama URL", text: $model.draft.summarise.server.url)
-                ServerHelpButton(kind: .ollama)
+                ServerHelpButton(kind: .ollama, model: model.draft.summarise.server.model)
             }
             TextField("Server model", text: $model.draft.summarise.server.model)
             BiggerModelField(model: model)
@@ -44,7 +44,7 @@ struct SummariesPane: View {
         Section("Ollama on this Mac") {
             HStack {
                 TextField("Local Ollama URL", text: $model.draft.summarise.local.url)
-                ServerHelpButton(kind: .ollama)
+                ServerHelpButton(kind: .ollama, model: model.draft.summarise.local.model)
             }
             TextField("Local model", text: $model.draft.summarise.local.model)
             Toggle("Allow local Ollama fallback (loads this Mac)",

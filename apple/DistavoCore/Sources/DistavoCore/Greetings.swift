@@ -24,13 +24,21 @@ enum Greetings {
         "allemaal", "iedereen", "meneer", "mevrouw", "mensen", "jongens", "dokter",
         "tutti", "signora", "signor", "signore", "dottore", "dottoressa", "ragazzi", "professore",
         "pessoal", "senhor", "senhora", "doutor", "doutora", "yes", "so", "thanks", "and", "how",
+        "colleague", "colleagues", "kollege", "kollegin", "collega", "collègue", "compañero", "compañera", "company", "companya",
+        // "Morgen Abend", "Morgen, Dienstag": tomorrow, not good morning.
+        "früh", "vormittag", "mittag", "nachmittag", "abend", "ochtend", "middag", "avond",
+        "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag",
+        "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag",
     ]
+    /// "Guten Tag, Müller, von der Firma Weber.", "Hi, Tom, from Acme.": the speaker says who they are.
+    private static let ownCompany = #"(?i:(?:from|of|von|vom|van|de|del|della|dello|dell['’]|di|da|do(?! (?:you|we|they|i)\b)|d['’]|chez|speaking|am apparat|al (?:aparato|aparell)|à l['’]appareil)\b|(?:here|hier|aquí|ici)\s*(?:[.,!]|$))"#
     private static let anyWord = "(?i:" + words.sorted { $0.count > $1.count }.joined(separator: "|") + ")"
     /// The name must end the greeting. A capitalised word or another greeting after the comma may be a second person
     /// ("Hi Ana, Tom.") or the speaker's own introduction ("Guten Tag, Müller, Firma Weber."); English "I" is neither.
     private static let greeting = try! NSRegularExpression(
         pattern: #"(?:^|[.!?¡¿]\s*)(?:(?:and|i|y|et|und|en|e) )?"# + anyWord
-            + #"[,]? (\p{Lu}[\p{L}'’-]+)(?=[.!?;]|$|,(?!\s*(?:(?!I\b)\p{Lu}|"# + anyWord + #"\b)))"#)
+            + #"[,]? (\p{Lu}[\p{L}'’-]+)(?=[!?;]|$|\.(?!\s*(?i:from|von|vom|van|de|del|della|chez)\b)|,(?!\s*(?:(?!I\b)\p{Lu}|"#
+            + anyWord + #"\b|"# + ownCompany + #")))"#)
     /// Familiar names whose first letter is not the formal one's: "Hi Bob" may greet the owner Robert.
     private static let formalInitial: [String: String] = [
         "bob": "r", "bobby": "r", "bill": "w", "billy": "w", "dick": "r", "ted": "et", "teddy": "et", "ned": "e", "peggy": "m", "polly": "m",
@@ -98,12 +106,29 @@ enum Greetings {
     /// Could `name` be the owner, misheard ("Mark" for "Marc"), by another of their names, or by a familiar one ("Bob")?
     static func mayBe(_ name: String, _ owner: String) -> Bool {
         func fold(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased() }
+        /// Letters that sound alike at the start of a name: Carl and Karl, Geoff and Jeff, Philip and Filip, Yvan and Ivan.
+        func sounds(_ name: String, _ more: String) -> Set<Character> {
+            func one(_ word: String) -> Set<Character> {
+                guard let c = word.first else { return [] }
+                let next = word.dropFirst().first
+                switch c {
+                case "c": return next.map { "eiy".contains($0) } == true ? ["s"] : ["k"]
+                case "q": return ["k"]
+                case "g": return ["j"]
+                case "z": return ["s"]
+                case "v", "w": return ["b"]
+                case "p": return next == "h" ? ["f"] : ["p"]
+                case "y": return ["i", "j"]
+                case "h": return next.map { one(String($0)).union(["h"]) } ?? ["h"]   // Hélène, Elena
+                default: return [c]
+                }
+            }
+            return more.reduce(into: one(fold(name))) { $0.formUnion(one(String($1))) }
+        }
         let said = name.lowercased()
-        let initials = Set(fold(String(name.prefix(1))) + (formalInitial[said] ?? formalInitial[fold(name)] ?? ""))
+        let initials = sounds(name, formalInitial[said] ?? formalInitial[fold(name)] ?? "")
         return owner.split(separator: " ").contains { word in
-            let w = word.lowercased()
-            let mine = fold(String(word.prefix(1))) + (formalInitial[w] ?? "")
-            return mine.contains { initials.contains($0) }
+            !sounds(String(word), formalInitial[word.lowercased()] ?? "").isDisjoint(with: initials)
         }
     }
 }

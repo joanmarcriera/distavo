@@ -81,4 +81,23 @@ final class GreetingsTests: XCTestCase {
         }
         XCTAssertTrue(has(true)); XCTAssertFalse(has(false))
     }
+
+    func testAnIntroductionWithACompanyIsNoGreeting() {
+        for said in ["Guten Tag, Müller, von der Firma Weber.", "Buenos días, García, de Telefónica.", "Bonjour, Dupont, de chez Renault.",
+                     "Buongiorno, Rossi, della ditta Weber.", "Bom dia, Silva, da Vodafone.", "Goedemorgen, Jansen, van de gemeente.",
+                     "Hi, Tom, from Acme.", "Hi, Tom. From Acme.", "Hi, Tom, here.", "Hallo, Kollege.", "Morgen Abend.", "Morgen, Dienstag."] {
+            XCTAssertEqual(Greetings.promptBlock(talk((0, said), (1, "Hello. Shall we start?")), owner: "Nora"), "", said)
+        }
+        for said in ["Hi Ana, do you have the list?", "Hi Ana. Here is the list.", "Hi Ana. Do you have it?"] {
+            XCTAssertTrue(Greetings.promptBlock(talk((0, said), (1, "Yes."))).contains("Ana is SPEAKER_01"), said)
+        }
+    }
+
+    func testAnOwnerMisheardWithAnotherLetter() {
+        for (said, owner) in [("Jeff", "Geoff Hill"), ("Carl", "Karl Baum"), ("Catherine", "Katherine"), ("Cristina", "Kristina"), ("Kris", "Chris"),
+                              ("Jerry", "Gerry"), ("Gill", "Jill"), ("Filip", "Philip"), ("Jörg", "Georg"), ("Elena", "Hélène"), ("Ivan", "Yvan")] {
+            XCTAssertTrue(Greetings.mayBe(said, owner), said); XCTAssertTrue(Greetings.mayBe(owner.components(separatedBy: " ")[0], said), said)
+        }
+        XCTAssertFalse(Greetings.mayBe("Carl", "Sara")); XCTAssertFalse(Greetings.mayBe("Daniel", "Nora")); XCTAssertFalse(Greetings.mayBe("Tom", "Helen"))
+    }
 }

@@ -55,6 +55,7 @@ struct QueueView: View {
             Divider()
             if controller.offersOnDeviceNotes { onDeviceNotesOffer }
             if let command = controller.ollamaCommandNeeded { ollamaSteps(command) }
+            if let server = controller.remoteOllamaNeeded { remoteOllama(server) }
             if items.isEmpty {
                 emptyState
             } else {
@@ -103,6 +104,7 @@ struct QueueView: View {
             if let reason = controller.appleIntelligenceHint {
                 Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if let warning = OllamaSetup.memoryWarning() { Text(warning).font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Text(verbatim: command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 Button("Copy") {
@@ -113,6 +115,18 @@ struct QueueView: View {
                 Spacer()
                 if let url = URL(string: OllamaSetup.downloadPage) { Link("Download Ollama", destination: url) }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
+    }
+
+    /// A transcript waits for an Ollama on another computer.
+    private func remoteOllama(_ server: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("The note waits for Ollama").font(.headline)
+            Text(verbatim: OllamaSetup.remoteText(server)).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button("Open Settings") { controller.showSettings() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

@@ -275,7 +275,8 @@ public enum LedgerVerifier {
         else { return .remove }
         // (b) the fact itself must show up in its own quote.
         let quote = Set(parts.flatMap { $0 } + figures(in: row.quote).flatMap { $0.contains(".") ? $0.components(separatedBy: ".") : [$0] })
-        let keys = keyTokens(row.fact)
+        // The day is written in English whatever was spoken (`SpokenDays.promptRule`): a quote without one cannot show it.
+        let keys = keyTokens(SpokenDays.hasEnglishDay(row.quote) ? row.fact : SpokenDays.withoutDay(row.fact))
         guard !keys.isEmpty else { return .keep }          // nothing checkable ("who said it" style facts)
         return keys.contains(where: { key in quote.contains { matches(key, $0) } }) ? .keep : .flag
     }

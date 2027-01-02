@@ -29,6 +29,8 @@ struct HelpButton: View {
 struct ServerHelpButton: View {
     enum Kind { case whisperx, ollama }
     let kind: Kind
+    /// The model the setting beside this button asks for; empty = the one that fits this Mac.
+    var model = ""
     @State private var show = false
 
     var body: some View {
@@ -102,7 +104,7 @@ struct ServerHelpButton: View {
             brew install ollama
             brew services start ollama
             sleep 3
-            \(OllamaSetup.pullCommand(model: OllamaSetup.recommendedModel()))
+            \(OllamaSetup.pullCommand(model: model.isEmpty ? OllamaSetup.recommendedModel() : model))
             """
         }
     }

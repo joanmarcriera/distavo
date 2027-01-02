@@ -62,4 +62,11 @@ final class FactsAtEndTests: XCTestCase {
             XCTAssertEqual(FactsAtEnd.move(in: same), same)
         }
     }
+
+    func testBoldGroupsOfFactsMoveWithTheList() {
+        let facts = "## Facts ledger\n**Money**\n- £900 | Nora | nine hundred | stated\n\n**Dates**\n- Friday | Nora | on Friday | stated"
+        XCTAssertEqual(FactsAtEnd.move(in: facts + "\n\n## Executive summary\nText"), "## Executive summary\nText\n\n" + facts)
+        let table = "**Action items**\n| Action | Owner | Deadline |\n|---|---|---|\n| Send | Nora | Friday |"
+        XCTAssertEqual(FactsAtEnd.move(in: facts + "\n\n" + table), table + "\n\n" + facts)
+    }
 }

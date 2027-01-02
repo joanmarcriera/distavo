@@ -96,4 +96,53 @@ final class SpokenDaysTests: XCTestCase {
         for line in ["- [ ] Chase the invoice sent last Thursday", "- [ ] Chase the invoice sent Thursday at noon (before the meeting)"] { XCTAssertEqual(tasks(line), line) }
         XCTAssertEqual(tasks("- [ ] Call the day after tomorrow"), "- [ ] Call the day after tomorrow (Thu 21 Jan 2027)")
     }
+
+    private func applied(_ note: String, _ transcript: String = "Vale.") -> String {
+        var config = Config(); config.summarise.resolveRelativeDates = true
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        let context = NoteContext(noteOwner: "M", userSpeaker: "u", meetingDate: cal.date(from: DateComponents(year: 2027, month: 1, day: 19, hour: 10))!,
+                                  promptStyle: .factsFirst)
+        return NoteRefinements.apply(summary: note, transcript: transcript, context: context, config: config, timeZone: tz).text
+    }
+
+    func testAMorningBehindAWeekdayIsNotTomorrow() {
+        XCTAssertEqual(resolve("el jueves por la mañana (after the meeting)", ["es"]), "el jueves por la mañana (Thu 21 Jan 2027)")
+        XCTAssertEqual(resolve("Donnerstag Morgen (after the meeting)", ["de"]), "Donnerstag Morgen (Thu 21 Jan 2027)")
+        XCTAssertEqual(resolve("donderdag morgen (after the meeting)", ["nl"]), "donderdag morgen (Thu 21 Jan 2027)")
+        XCTAssertEqual(resolve("mañana (after the meeting), morgen (after the meeting)", ["es", "de"]), "mañana (Wed 20 Jan 2027), morgen (Wed 20 Jan 2027)")
+        XCTAssertEqual(resolve("- [ ] Enviar — owner: M; due: el jueves por la mañana (after the meeting)", ["es"]).contains("21"), true)
+    }
+
+    func testAnotherWeekIsLeftAlone() {
+        for (said, language) in [("next week, on Thursday", "en"), ("in two weeks, on Thursday", "en"), ("la semana que viene, el jueves", "es"),
+                                 ("la setmana que ve, dijous", "ca"), ("nächste Woche Donnerstag", "de"), ("volgende week donderdag", "nl"),
+                                 ("la semaine prochaine, jeudi", "fr"), ("la settimana prossima, giovedì", "it"), ("Stock count every Monday", "en")] {
+            XCTAssertEqual(resolve("\(said) (after the meeting)", [language]), "\(said) (after the meeting)")
+        }
+        for same in ["two weeks ago on Thursday (before the meeting)", "Thursday (after the meeting) next week"] { XCTAssertEqual(resolve(same), same) }
+        XCTAssertEqual(resolve("The weekly order closes. It goes out on Thursday (after the meeting)"), "The weekly order closes. It goes out on Thursday (Thu 21 Jan 2027)")
+        XCTAssertFalse(applied("## Tasks\n- [ ] Send it — owner: M; due: next week, on Thursday (after the meeting)").contains("21"))
+    }
+
+    func testADeadlineBeforeTheMeetingInATaskListIsNotInThePast() {
+        for line in ["| Send the agenda to the board | Nora | Thursday (before the meeting) | said | high |",
+                     "- Nora: send the agenda Thursday (before the meeting)"] {
+            XCTAssertFalse(applied("## Action items\n" + line).contains("14 Jan"), line)
+        }
+        XCTAssertTrue(applied("## Summary\nThe fridge came Thursday (before the meeting).").contains("14 Jan"))
+    }
+
+    func testAGroupInsideTheLedgerKeepsItsQuotes() {
+        for group in ["### Dates", "**Dates**"] {
+            let out = resolve("## Facts ledger\n\(group)\n- fridge | Nora | \"I'll bring it Friday (after the meeting)\" | stated\n\n## Summary\nComing.")
+            XCTAssertTrue(out.contains("\"I'll bring it Friday\""), out)
+        }
+    }
+
+    func testADayWrittenInEnglishIsNotMissingFromASpanishQuote() {
+        let talk = "[SPEAKER_00]\n" + String(repeating: "Hablamos de la tienda y de los pedidos del mes. ", count: 4) + "El jueves entregamos la nevera. I said Friday."
+        func flagged(_ row: String) -> Int { LedgerVerifier.verify("## Facts ledger\n" + row, transcript: talk).flagged }
+        XCTAssertEqual(flagged("- entrega last Thursday (before the meeting) | Nora | \"el jueves entregamos la nevera\" | stated"), 0)
+        XCTAssertEqual(flagged("- delivery last Thursday (before the meeting) | Nora | \"I said Friday\" | stated"), 1)
+    }
 }

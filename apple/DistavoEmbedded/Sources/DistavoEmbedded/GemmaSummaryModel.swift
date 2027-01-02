@@ -38,6 +38,10 @@ public enum SummaryModelStore {
             .appendingPathComponent(model.id + ".partial", isDirectory: true)
     }
 
+    static func size(of file: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
     /// Cheap check used on every scan: the folder exists and carries the
     /// sentinel written after a successful manifest verification.
     public static func isVerified(_ model: EmbeddedSummaryModel,
@@ -58,6 +62,8 @@ typealias SummaryFileFetch = @Sendable (_ url: URL, _ destination: URL,
 /// What Settings shows for a downloadable summary model.
 public enum SummaryModelStatus: Equatable, Sendable {
     case notDownloaded
+    /// The user asked for it and it has not started: the next scan starts it, once there is room and a network.
+    case queued
     case downloading(fraction: Double)
     case ready
     /// The user removed it; nothing will fetch it again until they ask.
@@ -133,7 +139,7 @@ public actor SummaryModelManager {
         case .failedPermanently(let why): return .failed(why)
         case .notStarted, .manifestMismatch:
             if let why = lastError[model.id] { return .failed(why) }
-            return removedByUser.contains(model.id) ? .removed : .notDownloaded
+            return removedByUser.contains(model.id) ? .removed : (optIn.isSet(model.id) ? .queued : .notDownloaded)
         }
     }
 
@@ -146,7 +152,8 @@ public actor SummaryModelManager {
     public func readiness(modelID: String) async -> EmbeddedReadiness {
         let model = EmbeddedSummaryModelCatalog.model(id: modelID)
         let state = await downloadState(model)
-        let freeMB = Int(EmbeddedModelStore.freeSpaceBytes(at: root) / (1024 * 1024))
+        // What an interrupted download already holds does not have to fit again.
+        let freeMB = Int(EmbeddedModelStore.freeSpaceBytes(at: root) / (1024 * 1024)) + stagedMB(model) * SummaryModelReadiness.diskFactor
         let result = SummaryModelReadiness.evaluate(
             model: model, downloadState: state,
             memoryGB: memoryGB, isAppleSilicon: isAppleSilicon, freeDiskMB: freeMB)
@@ -183,7 +190,19 @@ public actor SummaryModelManager {
         removedByUser.remove(model.id)
         permanentFailures[model.id] = nil
         lastError[model.id] = nil
+        guard !SummaryModelStore.isVerified(model, root: root) else { return }   // it is here: never 5 GB twice
         launch(model)
+    }
+
+    /// Returns when the running download of `model` ends, whichever way; at once when there is none.
+    public func finishDownload(_ model: EmbeddedSummaryModel) async { await tasks[model.id]?.value }
+
+    private func stagedMB(_ model: EmbeddedSummaryModel) -> Int {
+        let staging = SummaryModelStore.stagingDirectory(for: model, root: root)
+        let held = model.files.flatMap { [$0.path, $0.path + partialSuffix] }.reduce(Int64(0)) {
+            $0 + SummaryModelStore.size(of: staging.appendingPathComponent($1))
+        }
+        return Int(held / (1024 * 1024))
     }
 
     /// Begin a background download unless one is running. Fire-and-forget: the
@@ -214,7 +233,10 @@ public actor SummaryModelManager {
     /// the generated manifest, then move it into place. Files already complete
     /// in staging (a previous attempt) are not fetched again.
     func download(_ model: EmbeddedSummaryModel) async throws {
-        try coordinator.ensureFreeSpace(forMB: model.downloadMB)
+        try coordinator.ensureFreeSpace(forMB: max(0, model.downloadMB - stagedMB(model)))
+        // 5 GB can take an hour: an idle Mac must not fall asleep in the middle of it.
+        let awake = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Downloading the note model")
+        defer { ProcessInfo.processInfo.endActivity(awake) }
         let staging = SummaryModelStore.stagingDirectory(for: model, root: root)
         let final = SummaryModelStore.directory(for: model, root: root)
         let fm = FileManager.default
@@ -247,6 +269,9 @@ public actor SummaryModelManager {
                 }
             } catch {
                 if Task.isCancelled { throw CancellationError() }
+                if let reason = (error as? URLError)?.networkUnavailableReason, reason == .expensive || reason == .constrained {
+                    throw RetryableDependencyError("\(model.displayName) waits for another network: this one is a phone hotspot or uses Low Data Mode.")
+                }
                 throw RetryableDependencyError(
                     "Couldn't download \(model.displayName) (\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)) — Distavo will retry.")
             }
@@ -349,52 +374,77 @@ private final class Counter: @unchecked Sendable {
 
 // MARK: - URLSession fetch
 
-/// Production fetch: a download task whose delegate reports bytes and moves
-/// the finished file into place.
+/// What a file is called until all of it is here.
+let partialSuffix = ".part"
+
+/// Production fetch. The bytes go straight to `<destination>.part`, so a dropped connection, a sleeping Mac or a quit loses
+/// nothing: the next call asks only for the rest. (A download task keeps its bytes in a temporary file that is lost
+/// with any of these, and orphaned by a quit.) Whoever calls checks the finished file's hash.
 @Sendable
 func urlSessionFetch(url: URL, destination: URL,
                      onBytes: @escaping @Sendable (Int64) -> Void) async throws {
-    let delegate = FileDownloadDelegate(destination: destination, onBytes: onBytes)
-    let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+    let partial = destination.appendingPathExtension(String(partialSuffix.dropFirst()))
+    let held = SummaryModelStore.size(of: partial)
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+    if held > 0 { request.setValue("bytes=\(held)-", forHTTPHeaderField: "Range") }
+    let configuration = URLSessionConfiguration.ephemeral
+    // 5 GB over a phone is a bill: wait for another network.
+    configuration.allowsExpensiveNetworkAccess = false
+    configuration.allowsConstrainedNetworkAccess = false
+    let writer = PartialFileWriter(partial: partial, held: held, onBytes: onBytes)
+    let session = URLSession(configuration: configuration, delegate: writer, delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            delegate.continuation = continuation
-            session.downloadTask(with: url).resume()
+            writer.continuation = continuation
+            session.dataTask(with: request).resume()
         }
     } onCancel: { session.invalidateAndCancel() }
+    try FileManager.default.moveItem(at: partial, to: destination)
 }
 
-final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    let destination: URL
-    let onBytes: @Sendable (Int64) -> Void
+private final class PartialFileWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let partial: URL, held: Int64
+    private let onBytes: @Sendable (Int64) -> Void
     var continuation: CheckedContinuation<Void, Error>?
-    private var moveError: Error?
+    private var file: FileHandle?
+    private var failure: Error?
 
-    init(destination: URL, onBytes: @escaping @Sendable (Int64) -> Void) {
-        self.destination = destination; self.onBytes = onBytes
+    init(partial: URL, held: Int64, onBytes: @escaping @Sendable (Int64) -> Void) {
+        self.partial = partial; self.held = held; self.onBytes = onBytes
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
-        onBytes(bytesWritten)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {
-        // The temp file is deleted when this returns, so move it now.
-        if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
-            moveError = URLError(.badServerResponse, userInfo: [
-                NSLocalizedDescriptionKey: "server answered HTTP \(http.statusCode)"])
-            return
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let http = response as? HTTPURLResponse, status = http?.statusCode ?? -1
+        do {
+            let resumes = status == 206 && http?.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes \(held)-") == true
+            guard status == 200 || resumes else {
+                // The server cannot continue this file (416): the next try starts it again.
+                if status == 416 || status == 206 { try? FileManager.default.removeItem(at: partial) }
+                throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "server answered HTTP \(status)"])
+            }
+            if !resumes { try Data().write(to: partial) }
+            let handle = try FileHandle(forWritingTo: partial)
+            try handle.seekToEnd()
+            file = handle
+            if resumes { onBytes(held) }
+            completionHandler(.allow)
+        } catch {
+            failure = error
+            completionHandler(.cancel)
         }
-        do { try FileManager.default.moveItem(at: location, to: destination) } catch { moveError = error }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard failure == nil else { return }
+        do { try file?.write(contentsOf: data); onBytes(Int64(data.count)) } catch { failure = error; dataTask.cancel() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let result = error ?? moveError
-        let c = continuation; continuation = nil
+        try? file?.close()
+        let result = failure ?? error, c = continuation
+        continuation = nil
         if let result { c?.resume(throwing: result) } else { c?.resume() }
     }
 }
@@ -442,6 +492,7 @@ public enum GemmaSummariser {
         customInstruction: String? = nil,
         glossary: [String] = [], calendarAttendees: [String] = [], template: SummaryTemplate? = nil,
         scratchpad: ScratchpadNotes? = nil,
+        pinOwnerName: Bool = false, spokenDays: Bool = false,
         onProgress: (@Sendable (String) -> Void)? = nil,
         root: URL = EmbeddedModelStore.modelsDirectory,
         manager: SummaryModelManager = .shared
@@ -454,7 +505,7 @@ public enum GemmaSummariser {
                 userSpeaker: userSpeaker, participants: participants, style: style,
                 meetingDate: meetingDate, noteLanguage: noteLanguage,
                 customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees, template: template, scratchpad: scratchpad,
-                onProgress: onProgress,
+                pinOwnerName: pinOwnerName, spokenDays: spokenDays, onProgress: onProgress,
                 root: root, manager: manager)
         }
     }
@@ -482,7 +533,7 @@ public enum GemmaSummariser {
         style: Prompt.Style, meetingDate: Date?, noteLanguage: String?,
         customInstruction: String?,
         glossary: [String], calendarAttendees: [String], template: SummaryTemplate?, scratchpad: ScratchpadNotes?,
-        onProgress: (@Sendable (String) -> Void)?,
+        pinOwnerName: Bool, spokenDays: Bool, onProgress: (@Sendable (String) -> Void)?,
         root: URL, manager: SummaryModelManager
     ) async throws -> String {
         let model = EmbeddedSummaryModelCatalog.model(id: modelID)
@@ -499,7 +550,7 @@ public enum GemmaSummariser {
             Task { await ModelCoordinator.shared.report(message) }
         }
 
-        let request = SummaryRequest(
+        var request = SummaryRequest(
             transcript: transcript, noteOwner: noteOwner, userSpeaker: userSpeaker,
             participants: participants, style: style, meetingDate: meetingDate,
             noteLanguage: noteLanguage,
@@ -509,6 +560,7 @@ public enum GemmaSummariser {
                 withHighlights: scratchpad?.isEmpty == false),
             customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees, template: template,
             scratchpad: scratchpad)
+        request.pinOwnerName = pinOwnerName; request.spokenDays = spokenDays
         do {
             let raw = try await SummaryDriver.run(request, generator: generator, onProgress: report)
             LocalSummaryFailureTracker.shared.noteSuccess(model: model.id)
@@ -568,6 +620,6 @@ public enum GemmaPipelineRoute {
             meetingDate: context.meetingDate, noteLanguage: context.noteLanguage,
             customInstruction: context.customInstruction,
             glossary: context.glossary, calendarAttendees: context.calendarAttendees, template: context.template,
-            scratchpad: context.scratchpad, root: root, manager: manager)
+            scratchpad: context.scratchpad, pinOwnerName: context.pinOwnerName, spokenDays: context.spokenDays, root: root, manager: manager)
     }
 }

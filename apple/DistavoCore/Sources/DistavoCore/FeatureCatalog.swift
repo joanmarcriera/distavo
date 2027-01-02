@@ -416,11 +416,11 @@ public enum FeatureCatalog {
                keywords: ["sales", "crm", "call log"],
                read: { c, _ in FeatureState(isOn: c.salesExport.enabled && !c.salesExport.folder.isEmpty) }),
         status("on-device-summaries", "On-device summaries",
-               "Offers Apple Intelligence as a summary backend, on a Mac that supports it. A preview with a small context window.",
-               .notes, pane: .summaries, control: "Offer on-device summaries (Apple Intelligence, preview)",
+               "Notes written on this Mac without Ollama: with Apple Intelligence, or with a model that Distavo downloads once where it offers one. A preview.",
+               .notes, pane: .summaries, control: "Offer on-device summaries (preview)",
                keys: ["summarise.embedded_enabled"],
-               why: "Settings offers it only on a Mac where Apple Intelligence is ready, so it is switched on there.",
-               keywords: ["apple intelligence", "foundation models", "local", "backend"],
+               why: "Settings offers it only on a Mac with Apple Intelligence ready or able to run a downloaded model, so it is switched on there.",
+               keywords: ["apple intelligence", "foundation models", "gemma", "local", "backend"],
                read: { c, _ in FeatureState(isOn: c.summarise.embeddedEnabled) }),
 
         // MARK: People and voices

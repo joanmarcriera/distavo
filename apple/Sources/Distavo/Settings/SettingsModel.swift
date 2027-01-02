@@ -93,12 +93,23 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Opt-in on-device summaries toggle is offered (macOS 26+ with Apple
-    /// Intelligence ready) — or already on, so it can always be switched off.
+    /// Intelligence ready, or a Mac that can run the downloaded model) — or
+    /// already on, so it can always be switched off.
     var offersOnDeviceSummaryToggle: Bool {
+        if draft.summarise.embeddedEnabled || controller.downloadableNoteModel != nil { return true }
         if #available(macOS 26, *) {
             return EmbeddedSummariser.unavailableReason() == nil || draft.summarise.embeddedEnabled
         }
         return false
+    }
+
+    /// Switched on where Apple Intelligence cannot write a note, the built-in way starts with the model that can.
+    var onDeviceSummaries: Binding<Bool> {
+        Binding(get: { self.draft.summarise.embeddedEnabled }, set: { on in
+            self.draft.summarise.embeddedEnabled = on
+            if on, self.draft.summarise.embeddedModel == EmbeddedSummaryModelCatalog.appleID, !self.controller.appleCanWriteNotes,
+               let model = self.controller.downloadableNoteModel { self.draft.summarise.embeddedModel = model.id }
+        })
     }
 
     /// Title for the Summaries pane's server section depending on the backend mix.

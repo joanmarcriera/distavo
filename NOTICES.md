@@ -42,7 +42,8 @@ transcription engine. Distavo itself is MIT-licensed; nothing here is GPL.
 
 - Source: https://huggingface.co/mlx-community/gemma-4-e4b-it-4bit (MLX 4-bit
   conversion of Google's Gemma 4; pinned revision in the app)
-- License: Apache-2.0 — Copyright © Google LLC
+- License: Apache-2.0 — Copyright © Google LLC (stated at https://huggingface.co/google/gemma-4-E4B-it; the page of
+  the converted copy carries the label "gemma")
 - Used for: optional on-device meeting summaries, including Catalan and Spanish
   notes. Not bundled; downloaded only when the user selects it.
 

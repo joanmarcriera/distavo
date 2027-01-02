@@ -1,4 +1,4 @@
-Distavo is a bring-your-own-server app: transcription runs fully on-device (Apple Silicon, WhisperKit). The optional summarisation step uses an Ollama server the USER runs themselves — on their own Mac or their own network. By design there is no cloud service, no account, and no telemetry.
+Distavo is a bring-your-own-server app: transcription runs fully on-device (Apple Silicon, WhisperKit). The summary step has three ways, and the user chooses: an Ollama server the USER runs themselves, on their own Mac or their own network; Apple Intelligence; or, new in 1.29.0, a model that Distavo downloads once and runs on this Mac (see "Built-in note model" below). By design there is no cloud service, no account, and no telemetry.
 
 What you will see on a review machine that has no Ollama server installed:
 
@@ -17,6 +17,12 @@ On first use, the built-in transcription engine downloads a Core ML model from H
 This flow needs no account and involves no telemetry. The App Store build links no third-party binary framework for this feature — the models are downloaded, not bundled.
 
 On a review machine with less than 16 GB of memory, the two Catalan/Spanish models are hidden from the model picker by design (they are not offered, not merely disabled) since they do not run acceptably below that.
+
+Built-in note model (new in 1.29.0):
+
+A Mac with Apple Silicon and at least 16 GB of memory can write the notes without Ollama. Distavo downloads Gemma 4 e4b (Google, Apache-2.0; https://huggingface.co/mlx-community/gemma-4-e4b-it-4bit, at a fixed revision) into ~/Library/Application Support/Distavo/models. The files are weights, settings and a chat template: no executable code is downloaded. The size is about 5 GB, and about 10 GB must be free during the download. The weights are checked against published SHA-256 hashes before use. Nothing is downloaded until the user presses a button that is shown with the size and the source. The download can be cancelled, an interrupted one continues where it stopped, and it does not use a phone hotspot or a network in Low Data Mode.
+
+To reach it: record or drop a short audio file while no Ollama is running. When the transcript is ready, open "Processing Queue" in the Distavo menu and press "Download and Write Notes". The same model is in Settings > Summaries: switch on "Offer on-device summaries (preview)", choose the backend "Built-in (this Mac)", and press "Download now". "Remove" deletes it. On a Mac with less than 16 GB of memory the model is not offered.
 
 One-time unlock (in-app purchase uk.co.riera.distavo.unlock). 1.29.0 is the first version offered as a free download:
 

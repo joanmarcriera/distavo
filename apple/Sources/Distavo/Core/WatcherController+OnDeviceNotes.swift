@@ -64,14 +64,40 @@ extension WatcherController {
     }
 
     private func offersOnDeviceNotes(waiting: Int) -> Bool {
-        OnDeviceNotesOffer.shows(config: config, transcriptsWaiting: waiting, ready: EmbeddedSummariser.isAvailable,
+        OnDeviceNotesOffer.shows(config: config, transcriptsWaiting: waiting, ready: EmbeddedSummariser.isAvailable || downloadableNoteModel != nil,
                                  declined: UserDefaults.standard.bool(forKey: Self.declinedKey))
     }
 
-    func writeNotesOnThisMac() {
-        applyConfig(OnDeviceNotesOffer.switchedOn(config))
-        log("Notes are now written on this Mac with Apple Intelligence (chosen in the queue)")
-        if isPaused { processNow(includingNoSpeech: false) }   // the click asks for it; applyConfig waits while paused
+    var appleCanWriteNotes: Bool { EmbeddedSummariser.isAvailable }
+
+    /// The model Distavo would download for this Mac, or nil (memory, chip or edition).
+    var downloadableNoteModel: EmbeddedSummaryModel? {
+        OnDeviceNotesOffer.downloadable(from: SummaryModelEdition.selectable(), isAppleSilicon: HardwareProbe.isAppleSilicon)
+    }
+
+    /// The model is still downloading while transcripts wait.
+    var awaitedNoteModel: EmbeddedSummaryModel? {
+        guard SummaryModelEdition.offersDownloadedModels else { return nil }
+        return OnDeviceNotesOffer.awaitsDownload(config: config, transcriptsWaiting: transcriptsWaiting.count)
+    }
+
+    func hasNoteModel(_ model: EmbeddedSummaryModel) -> Bool { SummaryModelStore.isVerified(model) }
+
+    /// Also for a model removed earlier in Settings: it is fetched again only when the owner asks. Without this look at the
+    /// end, a paused Distavo would leave the notes waiting although the model is there.
+    func downloadNoteModel(_ model: EmbeddedSummaryModel) {
+        Task {
+            await SummaryModelManager.shared.startDownload(model)
+            await SummaryModelManager.shared.finishDownload(model)
+            if isPaused, hasNoteModel(model) { processNow(includingNoSpeech: false) }
+        }
+    }
+
+    func writeNotesOnThisMac(model: String = EmbeddedSummaryModelCatalog.appleID) {
+        applyConfig(OnDeviceNotesOffer.switchedOn(config, model: model))
+        log("Notes are now written on this Mac with \(EmbeddedSummaryModelCatalog.model(id: model).displayName) (chosen in the queue)")
+        let chosen = EmbeddedSummaryModelCatalog.model(id: model)
+        if chosen.downloadMB > 0 { downloadNoteModel(chosen) } else if isPaused { processNow(includingNoSpeech: false) }   // the click asks for it; applyConfig waits while paused
     }
 
     func declineOnDeviceNotes() {

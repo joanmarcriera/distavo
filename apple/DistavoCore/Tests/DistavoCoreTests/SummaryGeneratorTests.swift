@@ -83,4 +83,22 @@ final class SummaryGeneratorTests: XCTestCase {
         }
         XCTAssertEqual(gen.calls, 1)
     }
+
+    /// The downloaded model gets the name and day rules of the Ollama path; Apple's small window does not.
+    func testTheNameAndDayRulesReachTheFinalPromptAndItsBudget() {
+        let talk = "[SPEAKER_00]\nGood morning, Daniel.\n\n[SPEAKER_01]\nGood morning, Nora. You will have them by Wednesday."
+        var request = SummaryRequest(transcript: talk, noteOwner: "Nora", userSpeaker: "", style: .factsFirst,
+                                     meetingDate: Date(timeIntervalSince1970: 1_800_000_000), endOfTurnBlock: "END")
+        let plain = SummaryDriver.finalPrompt(request, transcript: talk)
+        XCTAssertFalse(plain.contains("Who is who"))
+        XCTAssertEqual(request.extraInstructions, "END")
+        request.pinOwnerName = true; request.spokenDays = true
+        // Also when merged notes stand in for the transcript: who greets whom is read from the whole meeting.
+        let ruled = SummaryDriver.finalPrompt(request, transcript: "- merged notes")
+        XCTAssertTrue(ruled.contains("Who is who"))
+        XCTAssertTrue(ruled.contains(SpokenDays.promptRule))
+        XCTAssertTrue(request.extraInstructions?.contains("Who is who") == true)
+        XCTAssertFalse(SummariseTarget.embedded(model: "apple").readsSpokenDays)
+        XCTAssertTrue(SummariseTarget.embedded(model: "gemma-4-e4b").readsSpokenDays)
+    }
 }

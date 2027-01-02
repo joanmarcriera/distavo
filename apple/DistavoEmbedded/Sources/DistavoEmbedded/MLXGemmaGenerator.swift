@@ -131,8 +131,9 @@ public final class MLXGemmaGenerator: SummaryGenerator, @unchecked Sendable {
         }
         // Keep MLX's buffer cache small: the app is idle between meetings.
         MLX.Memory.cacheLimit = 256 * 1024 * 1024
-        let fresh = try await loadModelContainer(
-            from: modelDirectory, using: TransformersTokenizerLoader())
+        let fresh = try await withError {
+            try await loadModelContainer(from: modelDirectory, using: TransformersTokenizerLoader())
+        }
         lock.withLock { container = fresh }
         return fresh
     }
@@ -147,17 +148,22 @@ public final class MLXGemmaGenerator: SummaryGenerator, @unchecked Sendable {
         let session = ChatSession(
             container, generateParameters: parameters,
             additionalContext: ["enable_thinking": false])
-        let chunks = AsyncThrowingStream<String, Error> { continuation in
-            let task = Task {
-                do {
-                    for try await part in session.streamDetails(to: prompt) {
-                        if case .chunk(let s) = part { continuation.yield(s) }
-                    }
-                    continuation.finish()
-                } catch { continuation.finish(throwing: error) }
+        // Without `withError`, MLX ends the whole app on any error, such as memory it cannot get: a recording under way
+        // would be cut off. The handler is task-local and the stream's tasks inherit it.
+        return try await withError { failure in
+            let chunks = AsyncThrowingStream<String, Error> { continuation in
+                let task = Task {
+                    do {
+                        for try await part in session.streamDetails(to: prompt) {
+                            try failure.check()
+                            if case .chunk(let s) = part { continuation.yield(s) }
+                        }
+                        continuation.finish()
+                    } catch { continuation.finish(throwing: error) }
+                }
+                continuation.onTermination = { _ in task.cancel() }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            return try await LoopGuard.collect(chunks)
         }
-        return try await LoopGuard.collect(chunks)
     }
 }

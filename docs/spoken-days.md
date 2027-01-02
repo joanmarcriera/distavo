@@ -23,3 +23,13 @@ Eight meetings: English (3), Catalan, Spanish, French, German and Dutch. The wor
 notes, where "Entregamos na terça-feira" can mean "we delivered" or "we deliver".
 
 Not measured: other models, among them `gemma4:e4b`, and real recordings.
+
+## After the review, 2 January 2027
+
+A review found cases the first version got wrong; each has a test in `SpokenDaysTests`. A part of the day may stand before the
+bracket, "the day after tomorrow" is two days, a contradiction ("coming Thursday (before the meeting)") stays as written, a
+`due:` field gets the date alone, a quote in the facts list never gets a date, and a past day in a task is no longer read as the coming one.
+
+Measured again with `gemma4:12b` on the eight meetings with known days, two notes each, names from greetings on as well: one wrong day in
+16 notes (the model wrote "last Wednesday" for "yesterday"). In four notes (Spanish and Dutch) some days kept the words that were
+said and got no date.

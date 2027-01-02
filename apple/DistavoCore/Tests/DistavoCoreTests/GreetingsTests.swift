@@ -27,10 +27,10 @@ final class GreetingsTests: XCTestCase {
 
     func testTheOwnerIsTheOtherOfTwo() {
         let t = talk((0, "Bon dia, Marta. Com va?"), (1, "Bé."))
-        XCTAssertTrue(Greetings.promptBlock(t, owner: "Nora").contains("- Nora, the note owner, can only be SPEAKER_00."))
-        XCTAssertFalse(Greetings.promptBlock(t, owner: "Me").contains("can only be"))
-        XCTAssertFalse(Greetings.promptBlock(t, owner: "Marc").contains("can only be"), "Marta may be a misheard Marc")
-        XCTAssertFalse(Greetings.promptBlock(t + "\n[SPEAKER_02]\nHola.", owner: "Nora").contains("can only be"))
+        XCTAssertTrue(Greetings.promptBlock(t, owner: "Nora").contains("- If Nora, the note owner, is one of the two, that is SPEAKER_00."))
+        XCTAssertFalse(Greetings.promptBlock(t, owner: "Me").contains("the note owner"))
+        XCTAssertFalse(Greetings.promptBlock(t, owner: "Marc").contains("the note owner"), "Marta may be a misheard Marc")
+        XCTAssertFalse(Greetings.promptBlock(t + "\n[SPEAKER_02]\nHola.", owner: "Nora").contains("the note owner"))
     }
 
     func testDoubtSaysNothing() {
@@ -39,6 +39,39 @@ final class GreetingsTests: XCTestCase {
                   talk((0, "Hello everyone."), (1, "Hallo Zusammen.")),
                   talk((0, "I said hello Daniel would like the sheet."), (1, "Morning sales were good. Hello again.")),
                   talk((0, "Good morning, Daniel."))] { XCTAssertEqual(Greetings.promptBlock(t), "", t) }
+    }
+
+    func testASecondNameOrAnIntroductionSaysNothing() {
+        for said in ["Hi Ana, hi Tom.", "Hi Ana, Tom.", "Guten Tag, Müller, Firma Weber.", "Guten Morgen, Leute.", "Hello, Professor.", "Hey, Siri, stop."] {
+            XCTAssertEqual(Greetings.promptBlock(talk((0, said), (1, "Hello. Shall we start?")), owner: "Nora"), "", said)
+        }
+        XCTAssertTrue(Greetings.promptBlock(talk((0, "Hi Ana, I wanted to ask you something."), (1, "Yes."))).contains("Ana is SPEAKER_01"))
+    }
+
+    func testSomebodyGreetedLaterMayNotBeInTheCall() {
+        XCTAssertEqual(Greetings.promptBlock(talk((0, "Shall we start?"), (1, "Yes."), (0, "First the shop."), (1, "Oh, hi Ana! Come in."))), "")
+    }
+
+    func testNamesOrUnknownVoicesAmongTheLabelsSayNothing() {
+        XCTAssertEqual(Greetings.promptBlock("[SPEAKER_00]\nShall we start?\n\n[Nora Vidal]\nHi Ana.\n\n[SPEAKER_01]\nHello.", owner: "Marc"), "")
+        XCTAssertEqual(Greetings.promptBlock("[SPEAKER_00]\nGood morning, Daniel.\n\n[SPEAKER_UNKNOWN]\nMm."), "")
+    }
+
+    func testTheKnownOwnerIsNeverContradicted() {
+        let t = talk((0, "Hi Bob. How are you?"), (1, "Fine."))
+        XCTAssertEqual(Greetings.promptBlock(t, owner: "Robert", ownerSpeaker: "SPEAKER_01"), "")
+        XCTAssertFalse(Greetings.promptBlock(t, owner: "Robert").contains("the note owner"), "Bob is Robert")
+        XCTAssertFalse(Greetings.promptBlock(t, owner: "Robert", ownerSpeaker: "SPEAKER_00").contains("the note owner"))
+        XCTAssertTrue(Greetings.promptBlock(talk((0, "Hi Ana."), (1, "Hi.")), owner: "Robert", ownerSpeaker: "SPEAKER_00").contains("Ana is SPEAKER_01"))
+        XCTAssertTrue(Greetings.mayBe("Marc", "Joan Marc Riera")); XCTAssertTrue(Greetings.mayBe("Pepe", "José Ruiz")); XCTAssertFalse(Greetings.mayBe("Daniel", "Nora"))
+    }
+
+    func testAPartOfALongMeetingUsesTheWholeOfIt() {
+        let part = talk((0, "Hi Ana."), (1, "Hello."))
+        var context = NoteContext(noteOwner: "Nora", userSpeaker: "", promptStyle: .factsFirst)
+        context.pinOwnerName = true
+        context.wholeTranscript = part + "\n" + talk((2, "I am here too."))
+        XCTAssertFalse(context.prompt(transcript: part).contains("Ana is SPEAKER_01"))
     }
 
     func testOnlyWithTheNameCheck() {

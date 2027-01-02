@@ -7,8 +7,12 @@ enum FactsAtEnd {
 
     static func move(in body: String) -> String {
         var lines = body.components(separatedBy: "\n")
+        // An answer in a code fence, or with two ledgers, has no order to trust.
         guard let start = lines.firstIndex(where: LedgerVerifier.isLedgerHeading),
-              let end = lines[(start + 1)...].firstIndex(where: { $0.hasPrefix("#") }) else { return body }   // already last
+              !lines[(start + 1)...].contains(where: LedgerVerifier.isLedgerHeading),
+              !lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }),
+              let end = lines[(start + 1)...].firstIndex(where: { opensSection($0, level: level(lines[start])) })
+        else { return body }   // already last
         let ledger = lines[start..<end].joined(separator: "\n").trimmingCharacters(in: .newlines)
         lines.removeSubrange(start..<end)
         let rest = lines.joined(separator: "\n")
@@ -16,5 +20,13 @@ enum FactsAtEnd {
         guard !kept.isEmpty else { return body }
         let tail = String(rest.reversed().prefix { $0 == "\n" })
         return kept + "\n\n" + ledger + tail
+    }
+
+    private static func level(_ line: String) -> Int { RelativeDates.isHeading(line) ? line.prefix { $0 == "#" }.count : 0 }
+
+    /// A heading of the ledger's level or above, or one the model wrote as a bold line; "### Money" inside the ledger is part of it.
+    private static func opensSection(_ line: String, level ledger: Int) -> Bool {
+        (1...max(ledger, 1)).contains(level(line))
+            || line.range(of: #"^\s*\*\*[^*|]+\*\*:?\s*$"#, options: .regularExpression) != nil
     }
 }

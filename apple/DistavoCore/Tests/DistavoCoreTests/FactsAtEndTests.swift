@@ -53,4 +53,13 @@ final class FactsAtEndTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(NotesConfig.self, from: Data("{}".utf8)).factsAtEnd)
         XCTAssertTrue(Config.recommendedForThisMac().notes.factsAtEnd)
     }
+
+    func testSubHeadingsBoldHeadingsAndFences() {
+        XCTAssertEqual(FactsAtEnd.move(in: "## Facts ledger\n### Money\n- a\n### Dates\n- b\n\n## Summary\nText"),
+                       "## Summary\nText\n\n## Facts ledger\n### Money\n- a\n### Dates\n- b")
+        XCTAssertEqual(FactsAtEnd.move(in: "## Facts ledger\n- a\n\n**Executive summary**\nText"), "**Executive summary**\nText\n\n## Facts ledger\n- a")
+        for same in ["```\n## Facts ledger\n- a\n\n## Summary\n```", "## Facts ledger\n- a\n## Summary\nText\n## Facts ledger\n- b\n## Tasks"] {
+            XCTAssertEqual(FactsAtEnd.move(in: same), same)
+        }
+    }
 }

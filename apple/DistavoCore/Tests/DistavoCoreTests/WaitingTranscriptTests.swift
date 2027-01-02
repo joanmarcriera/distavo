@@ -276,6 +276,23 @@ final class WaitingTranscriptTests: XCTestCase {
         XCTAssertTrue(r.message.contains("does not have the model"))
     }
 
+    /// A long model download: asked again every minute, however often, and nobody is told to check the URL.
+    func testAModelStillDownloadingIsAskedForEveryMinute() async throws {
+        let rig = try Rig()
+        rig.failure = RetryableDependencyError("Ollama does not have the model big yet", server: "Ollama", awaitsModel: true)
+        for _ in 0..<4 {
+            rig.state.clearDeferred("demo")
+            let r = await rig.run()
+            XCTAssertEqual(r.status, .deferred); XCTAssertNil(r.deferralNotice)
+            XCTAssertEqual(rig.state.deferredAttempt("demo"), 0)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(rig.state.deferredUntil("demo")).timeIntervalSinceNow, 61)
+        }
+        rig.failure = nil
+        rig.state.clearDeferred("demo")
+        let done = await rig.run()
+        XCTAssertEqual(done.status, .done, done.message)
+    }
+
     /// (A name given by a remembered voice and taken back is filtered in `processOne`; no test here has voices.)
     func testSpeakersRenamedWhileWaitingStayRenamed() async throws {
         let rig = try Rig(); rig.reachable = false

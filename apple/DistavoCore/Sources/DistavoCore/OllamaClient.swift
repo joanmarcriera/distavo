@@ -86,7 +86,7 @@ public struct OllamaClient {
            let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String,
            why.contains("model"), why.contains("not found") {
             throw RetryableDependencyError("Ollama does not have the model \(model) yet. In Terminal: ollama pull \(model)",
-                                           server: "Ollama")
+                                           server: "Ollama", awaitsModel: true)
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ServerFailure.statusError(code: (response as? HTTPURLResponse)?.statusCode ?? -1,

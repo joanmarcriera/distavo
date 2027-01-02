@@ -31,8 +31,12 @@ public struct RetryableDependencyError: Error, Equatable, LocalizedError {
     /// Retries allowed for THIS recording before the error becomes a failure (a plain HTTP 500); nil = defer for
     /// as long as it takes, the rule for every other absence.
     public let retryLimit: Int?
-    public init(_ message: String, server: String? = nil, retryLimit: Int? = nil) {
+    /// The server is there and only its model is missing, perhaps half-way through its download: asked again every
+    /// minute, with no growing wait and no "check the URL" notice.
+    public let awaitsModel: Bool
+    public init(_ message: String, server: String? = nil, retryLimit: Int? = nil, awaitsModel: Bool = false) {
         self.message = message
+        self.awaitsModel = awaitsModel
         self.server = server
         self.retryLimit = retryLimit
     }
@@ -189,6 +193,8 @@ public struct NoteContext: Equatable, Sendable {
     /// Facts-first only: the last attempt asks for the notes with no facts ledger at all (`SummaryCompleteness.removeLedgerInstructions`),
     /// after the capped retry failed too. false = the prompt is byte-identical.
     public var ledgerless = false
+    /// The meeting a part was cut from: who greets whom (`Greetings`) can only be read from all of it. nil = the transcript is whole.
+    public var wholeTranscript: String?
 
     public init(noteOwner: String, userSpeaker: String, participants: String? = nil,
                 meetingDate: Date? = nil, promptStyle: Prompt.Style = .classic,
@@ -212,7 +218,7 @@ public struct NoteContext: Equatable, Sendable {
                      noteLanguage: noteLanguage, customInstruction: customInstruction, glossary: glossary, calendarAttendees: calendarAttendees,
                      template: template, scratchpad: scratchpad,
                      truncated: recordingMayBeTruncated, pinOwnerName: pinOwnerName, verifySteps: verifySteps,
-                     ledgerRowCap: ledgerRowCap, ledgerless: ledgerless, spokenDays: spokenDays)
+                     ledgerRowCap: ledgerRowCap, ledgerless: ledgerless, spokenDays: spokenDays, wholeTranscript: wholeTranscript)
     }
 }
 
@@ -1029,6 +1035,7 @@ public enum Pipeline {
             if let note = DayLogRecord.load(workDir: workDir, base: sourceBase)?.footerNote() { context.summaryNotes.append(note) }
             context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase, segments: timedForNote?.segments ?? [])
             context.pinOwnerName = config.summarise.nameCheck
+            context.wholeTranscript = clean
             // D059: only the Ollama prompt asks for the quotes, so only its notes are checked.
             if case .ollama = target {
                 context.verifySteps = config.summarise.verifySteps
@@ -1329,12 +1336,12 @@ public enum Pipeline {
             }
             let backoff = min(1800.0, 60.0 * pow(2.0, Double(attempt)))
             state.clearProcessing(base)
-            state.markDeferred(base, retryAfter: backoff)
+            state.markDeferred(base, retryAfter: retry.awaitsModel ? 60 : backoff, countsAsAttempt: !retry.awaitsModel)
             var deferred = ProcessResult(status: .deferred, base: base, message: retry.message)
             if variant == nil, WaitingTranscript.exists(workDir: workDir, base: base) {
                 deferred.transcriptPath = cachedTranscriptURL(workDir: workDir, base: base)
             }
-            if case .defer(let notice) = DeferralPolicy.decide(error: retry, attemptsSoFar: attempt) { deferred.deferralNotice = notice }
+            if !retry.awaitsModel, case .defer(let notice) = DeferralPolicy.decide(error: retry, attemptsSoFar: attempt) { deferred.deferralNotice = notice }
             return deferred
         } catch is CancellationError {
             // A pause or quit is not a verdict on the file: leave it pending, never `.failed`.

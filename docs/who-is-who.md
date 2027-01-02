@@ -3,13 +3,16 @@
 "Good morning, Daniel" is said to Daniel. The note model often took the speaker for Daniel, and then gave each person the
 other one's tasks. `Greetings` reads the greetings in the transcript and puts the answer in the prompt:
 
-- two speakers: the one greeted is the other one, and a note owner with a real name can only be the one left;
-- more speakers: only who a speaker is not;
-- a speaker who greets two names, or two speakers who greet the same name: nothing.
+- two speakers: the one greeted is the other one, but only when the greeting opens the meeting. Later, "Oh, hi Ana!" may be
+  for somebody who walked in;
+- the note owner, if in the call, is then the one left. Left out when the app already knows the owner's voice, or when the
+  greeted name may be the owner's ("Mark" for "Marc", "Bob" for "Robert");
+- more speakers: only who a speaker is not. A long meeting cut into parts is read whole;
+- nothing at all when labels are names or unknown voices, when a speaker greets two names, when two greet the same one, or when the
+  name is followed by another name ("Guten Tag, Müller, Firma Weber").
 
 It belongs to `summarise.name_check`, which is on for new installs. Greetings are known in English, Catalan, Spanish,
-French, German, Dutch, Italian and Portuguese. A greeted name with the owner's first letter may be a misheard owner
-("Mark" for "Marc"), so then nothing is said about the owner.
+French, German, Dutch, Italian and Portuguese.
 
 ## Measured on 2 January 2027
 
@@ -25,3 +28,6 @@ French, German, Dutch, Italian and Portuguese. A greeted name with the owner's f
 The rule about the owner was added after the Catalan meeting among the nine, where nobody greets the owner. The one
 mistake left is a job for a dealer who is not in the meeting. Not measured: real recordings, other models, and meetings
 with more than two people.
+
+After a review made the rules stricter the same day, twelve meetings were run again with the date rule on as well (24 notes):
+no task went to the wrong person. Tasks of people outside the meeting say "unassigned".

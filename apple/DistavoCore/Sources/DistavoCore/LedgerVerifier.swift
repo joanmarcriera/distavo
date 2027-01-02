@@ -335,7 +335,8 @@ public enum LedgerVerifier {
             self.fields = fields
             self.bullet = bullet
             fact = fields[0]
-            quote = fields[2].trimmingCharacters(in: CharacterSet(charactersIn: "\"“”«»'‘’ *_"))
+            // The bracket `SpokenDays` asks for is the model's, not the speaker's.
+            quote = SpokenDays.withoutSide(fields[2]).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”«»'‘’ *_"))
         }
     }
 

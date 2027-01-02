@@ -312,11 +312,13 @@ public enum Prompt {
                              scratchpad: ScratchpadNotes? = nil,
                              truncated: Bool = false, pinOwnerName: Bool = false,
                              verifySteps: Bool = false, ledgerRowCap: Int? = nil,
-                             ledgerless: Bool = false, spokenDays: Bool = false) -> String {
+                             ledgerless: Bool = false, spokenDays: Bool = false,
+                             wholeTranscript: String? = nil) -> String {
         let hint = participants?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let padBlock = scratchpad?.promptBlock() ?? ""
         let block = (pinOwnerName ? OwnerName.promptBlock(noteOwner) : "")   // "" unless on AND a real personal name
-            + (pinOwnerName ? Greetings.promptBlock(transcript, owner: noteOwner.trimmingCharacters(in: .whitespacesAndNewlines)) : "")
+            + (pinOwnerName ? Greetings.promptBlock(wholeTranscript ?? transcript, owner: noteOwner.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                  ownerSpeaker: userSpeaker) : "")
             + (hint.isEmpty ? "" : participantsBlock.replacingOccurrences(of: "{participants}", with: hint))
             + calendarAttendeesText(calendarAttendees)   // #2946; "" = byte-identical
             + glossaryText(glossary)

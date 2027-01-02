@@ -32,8 +32,7 @@ final class SpokenDaysTests: XCTestCase {
     }
 
     func testWhatIsInDoubtStays() {
-        for line in ["next Monday (after the meeting)", "tomorrow (before the meeting)", "on Thursday", "a call (before the meeting)",
-                     "22 January (after the meeting)"] { XCTAssertEqual(resolve(line), line) }
+        for line in ["next Monday (after the meeting)", "tomorrow (before the meeting)", "on Thursday", "a call (before the meeting)"] { XCTAssertEqual(resolve(line), line) }
     }
 
     func testAcrossTheYearAndTheClockChange() {
@@ -49,5 +48,52 @@ final class SpokenDaysTests: XCTestCase {
         let note = "## Action items\n| Action | Deadline |\n|---|---|\n| Send it | coming Friday (after the meeting) |\n\n## Tasks\n- [ ] Send it — owner: M; due: tomorrow (after the meeting)"
         XCTAssertEqual(NoteRefinements.apply(summary: note, transcript: "I'll send it on Friday.", context: context, config: config, timeZone: tz).text,
                        "## Action items\n| Action | Deadline |\n|---|---|\n| Send it | Fri 22 Jan 2027 |\n\n## Tasks\n- [ ] Send it — owner: M; due: 2027-01-20")
+    }
+
+    func testAPartOfTheDayAndTwoDays() {
+        XCTAssertEqual(resolve("last Thursday morning (before the meeting)"), "Thu 14 Jan 2027 morning")
+        XCTAssertEqual(resolve("the day after tomorrow (after the meeting), the day before yesterday (before the meeting)"),
+                       "the day after tomorrow (Thu 21 Jan 2027), the day before yesterday (Sun 17 Jan 2027)")
+        for (said, language) in [("pasado mañana", "es"), ("demà passat", "ca"), ("après-demain", "fr"), ("übermorgen", "de"), ("depois de amanhã", "pt")] {
+            XCTAssertEqual(resolve("\(said) (after the meeting)", [language]), "\(said) (Thu 21 Jan 2027)")
+        }
+        for (said, language) in [("antes de ayer", "es"), ("abans d’ahir", "ca"), ("avant-hier", "fr"), ("l'altro ieri", "it")] {
+            XCTAssertEqual(resolve("\(said) (before the meeting)", [language]), "\(said) (Sun 17 Jan 2027)")
+        }
+    }
+
+    func testTheDueFieldIsADateAlone() {
+        for said in ["by Friday (after the meeting)", "by coming Friday (after the meeting)", "Friday afternoon (after the meeting)"] {
+            XCTAssertEqual(resolve("- [ ] Send it — owner: Nora; due: \(said)"), "- [ ] Send it — owner: Nora; due: 2027-01-22", said)
+        }
+        XCTAssertEqual(resolve("- [ ] Send it — owner: Nora; due: tomorrow morning (after the meeting)"), "- [ ] Send it — owner: Nora; due: 2027-01-20")
+    }
+
+    func testContradictionsAndOtherNextDaysStay() {
+        for said in ["coming Thursday (before the meeting)", "last Thursday (after the meeting)", "a week on Friday (after the meeting)",
+                     "- [ ] Send the agenda to the board on Thursday (before the meeting)"] { XCTAssertEqual(resolve(said), said) }
+        XCTAssertEqual(resolve("el próximo viernes (after the meeting)", ["es"]), "el próximo viernes (after the meeting)")
+        XCTAssertEqual(resolve("nächsten Freitag (after the meeting)", ["de"]), "nächsten Freitag (after the meeting)")
+    }
+
+    func testADateTheModelWroteLosesTheBracket() {
+        XCTAssertEqual(resolve("due: 20 January (after the meeting), 2027-01-18 (before the meeting)"), "due: 20 January, 2027-01-18")
+    }
+
+    func testAQuoteInTheLedgerGetsNoDate() {
+        let row = "- new fridge | Nora | yesterday (before the meeting) we delivered the new fridge | delivered yesterday (before the meeting)"
+        XCTAssertEqual(resolve("## Facts ledger\n" + row),
+                       "## Facts ledger\n- new fridge | Nora | yesterday we delivered the new fridge | delivered yesterday (Mon 18 Jan 2027)")
+        let kept = LedgerVerifier.verify("## Facts ledger\n- order sheet | Nora | I'll send the order sheet by Friday (after the meeting) | stated",
+                                         transcript: "[SPEAKER_00]\nI'll send the order sheet by Friday.")
+        XCTAssertEqual(kept.removed, 0)
+    }
+
+    func testAPastDayInATaskIsNotTheComingOne() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        let date = cal.date(from: DateComponents(year: 2027, month: 1, day: 19, hour: 10))!
+        func tasks(_ s: String) -> String { RelativeDates.resolve(note: s, recordingDate: date, timeZone: tz) }
+        for line in ["- [ ] Chase the invoice sent last Thursday", "- [ ] Chase the invoice sent Thursday at noon (before the meeting)"] { XCTAssertEqual(tasks(line), line) }
+        XCTAssertEqual(tasks("- [ ] Call the day after tomorrow"), "- [ ] Call the day after tomorrow (Thu 21 Jan 2027)")
     }
 }

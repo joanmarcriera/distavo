@@ -30,6 +30,16 @@ It was held back until Metal inside the App Sandbox was checked. On 1 January 20
 - compiled a kernel from source while running, as MLX does, and got the right result from it;
 - allocated a 6 GB Metal buffer.
 
+On 2 January 2027 an unsigned copy of the app downloaded the real model (4.8 GB, interrupted once and continued) on an M5 Pro
+with 48 GB, and wrote notes of one invented two-person meeting in English, Spanish, French and Catalan:
+
+- 33 to 70 seconds a note, with other programs using much of the memory;
+- two of eight notes held the model's thinking and the whole note a second time. Since that was fixed: none of nine;
+- in those nine, every task had the right owner or its label, except one "unassigned", and the right due date. Five used labels only;
+  the app now fills in greeted names itself (`docs/who-is-who.md`);
+- Catalan is weak: in most notes of the Catalan meeting "the shop that throws away most" became the busiest one, and some Catalan words are wrong.
+  The offer says so.
+
 **Still to do before this ships:** download the real model in a signed App Store build, write one note with it, and time
 it on a Mac with 16 GB of memory. The model comes from `mlx-community` at a pinned revision: if that copy is deleted,
 new downloads stop working, so a copy under our own account is safer.

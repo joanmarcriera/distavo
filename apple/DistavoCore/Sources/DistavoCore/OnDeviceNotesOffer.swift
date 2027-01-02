@@ -19,7 +19,8 @@ public enum OnDeviceNotesOffer {
 
     /// `installed`: it was downloaded before, and another way to write notes was chosen since.
     public static func downloadText(_ model: EmbeddedSummaryModel, installed: Bool = false) -> String {
-        let change = " You can change this in Settings > Summaries."
+        // Tried on 2 Jan 2027 with one meeting in English, Spanish, French and Catalan (docs/first-note.md).
+        let change = " It makes more mistakes in Catalan, so check those notes. You can change this in Settings > Summaries."
         if installed { return "Distavo can write the notes on this Mac with its own model, which is already downloaded." + change }
         return "Distavo can write the notes on this Mac with its own model. " + sizeText(model)
             + " There is nothing else to install. The waiting notes are written when the download ends." + change

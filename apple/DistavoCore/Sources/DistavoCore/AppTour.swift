@@ -445,6 +445,26 @@ public enum TourCatalog {
                 "Sessions set aside are listed in the menu, where you can process or delete them.",
                 "Nothing is deleted by this option.",
             ]),
+        TourStep(
+            id: "summary-first", title: "Summary first, and the right dates",
+            body: "With Ollama or Gemma a note can now open with what was said, and keep the long list of facts for the end. When somebody says \u{201C}last Tuesday\u{201D} or \u{201C}by Friday\u{201D}, Distavo works out the day itself from the date of the recording, instead of leaving it to the model. Both are switches in Settings > Notes > Checks on the note. New installs start with them on; yours stay as they were.",
+            symbol: "text.line.first.and.arrowtriangle.forward", since: "1.29.0", inFullTour: false,
+            action: .settings(.notes, anchor: "note-checks"),
+            points: [
+                "Switch on \u{201C}Facts list at the end of the note\u{201D}.",
+                "Switch on \u{201C}Resolve dates like \u{201C}Friday\u{201D} in tasks\u{201D}.",
+                "They apply to the next note, or when you regenerate one.",
+            ]),
+        TourStep(
+            id: "who-is-who", title: "Each task goes to the right person",
+            body: "\u{201C}Good morning, Daniel\u{201D} is said to Daniel, but the model sometimes took the speaker for Daniel and gave each person the other one\u{2019}s tasks. Distavo now reads the greetings in the transcript and tells the model who is who. This is part of \u{201C}Check names in notes\u{201D} in Settings > Notes > Names and owners. Please still read the owners before you share a note.",
+            symbol: "person.2.wave.2", since: "1.29.0", inFullTour: false,
+            action: .settings(.notes, anchor: "names-and-owners"),
+            points: [
+                "Works in English, Catalan, Spanish, French, German, Dutch, Italian and Portuguese.",
+                "Works best when two people greet each other by name.",
+                "When the greetings contradict each other, nothing is assumed.",
+            ]),
     ]
 
     /// Whether a step belongs in a tour for this edition on this Mac.

@@ -53,6 +53,9 @@ public struct NotesConfig: Codable, Equatable, Sendable {
     /// `Distavo <YYYY-MM-DD>.md` is rebuilt from that day's copies. Counts only with a vault (`wantsVaultDailyPage`).
     /// Off for any config predating the key, for a wrong type and for fresh installs.
     public var vaultDailyPage: Bool
+    /// Write the facts ledger as the last section, so a note opens with its summary (`FactsAtEnd`).
+    /// **false for any config predating the key** (note byte-identical); true for fresh installs.
+    public var factsAtEnd: Bool
 
     enum CodingKeys: String, CodingKey {
         case frontmatter
@@ -66,6 +69,7 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         case pointsToCover = "points_to_cover"
         case askParticipantsForDroppedFiles = "ask_participants_for_dropped_files"
         case vaultDailyPage = "vault_daily_page"
+        case factsAtEnd = "facts_at_end"
     }
 
     public init(frontmatter: Bool = false, autoTitle: Bool = false, autoTags: Bool = false,
@@ -73,7 +77,8 @@ public struct NotesConfig: Codable, Equatable, Sendable {
                 linkDuplicateCalls: Bool = false, warningsOnTop: Bool = false, refreshPeoplePages: Bool = false,
                 conversationStats: Bool = false, questionsAsked: Bool = false,
                 askParticipantsForDroppedFiles: Bool = false, pointsToCover: Bool = false,
-                vaultDailyPage: Bool = false) {
+                vaultDailyPage: Bool = false, factsAtEnd: Bool = false) {
+        self.factsAtEnd = factsAtEnd
         self.vaultDailyPage = vaultDailyPage
         self.pointsToCover = pointsToCover
         self.askParticipantsForDroppedFiles = askParticipantsForDroppedFiles
@@ -110,6 +115,7 @@ public struct NotesConfig: Codable, Equatable, Sendable {
         pointsToCover = flag(.pointsToCover, d.pointsToCover)
         askParticipantsForDroppedFiles = flag(.askParticipantsForDroppedFiles, d.askParticipantsForDroppedFiles)
         vaultDailyPage = flag(.vaultDailyPage, d.vaultDailyPage)
+        factsAtEnd = flag(.factsAtEnd, d.factsAtEnd)
     }
 
     /// The tracked terms, trimmed, de-duplicated, comma-split (same rules as the vocabulary).

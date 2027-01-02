@@ -53,6 +53,7 @@ final class NotesConfigTests: XCTestCase {
             var expected = NotesConfig()
             expected.linkDuplicateCalls = true
             expected.warningsOnTop = true   // D082, drive 2026-11-23
+            expected.factsAtEnd = true
             XCTAssertEqual(Config.recommendedForThisMac(embeddedSupported: supported, memoryBytes: memory).notes, expected)
         }
     }

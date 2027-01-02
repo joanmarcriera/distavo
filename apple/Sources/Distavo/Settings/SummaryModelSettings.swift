@@ -56,7 +56,7 @@ struct SummaryModelSettings: View {
     @ViewBuilder
     private func downloadControls(_ model: EmbeddedSummaryModel) -> some View {
         // Disclosure BEFORE any download, whatever the current state.
-        Text("Downloads ~\(Int((Double(model.downloadMB) / 1000).rounded())) GB from huggingface.co once; recordings never leave this Mac.")
+        Text("Downloads ~\(Int((Double(model.downloadMB) / 1000).rounded())) GB from huggingface.co once. The notes are then written on this Mac.")
             .font(.caption).foregroundStyle(.secondary)
         if freeMB < model.downloadMB * SummaryModelReadiness.diskFactor, !isReady {
             Text("⚠︎ Only \(freeMB / 1000) GB free; about \(model.downloadMB * SummaryModelReadiness.diskFactor / 1000) GB is needed to download and verify.")
@@ -66,6 +66,7 @@ struct SummaryModelSettings: View {
             switch status {
             case .downloading(let f):
                 ProgressView(value: f).frame(maxWidth: 160)
+                Button("Cancel") { Task { await SummaryModelManager.shared.remove(model); await refresh(model) } }
             default: EmptyView()
             }
             if isReady || isRemovable {
@@ -94,6 +95,7 @@ struct SummaryModelSettings: View {
     private func statusText(_ model: EmbeddedSummaryModel) -> String {
         switch status {
         case .notDownloaded: return "Not downloaded"
+        case .queued: return "Waiting for free space or another network"
         case .downloading(let f): return "Downloading \(Int(f * 100))%"
         case .ready: return "Ready"
         case .removed: return "Removed"

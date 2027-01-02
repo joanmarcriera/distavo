@@ -54,7 +54,9 @@ enum SandboxFolders {
             return (nil, nil)
         }
         var recordings = resolve(recordingsKey)
-        if recordings == nil, let picked = prompt("Choose a folder for your recordings. Distavo saves them there, and turns any recording you put there into a note.") {
+        if recordings == nil, let picked = prompt("Choose a folder for your recordings. "
+            + (MeetingCaptureController.isSupported ? "Distavo saves them there, and turns any recording you put there into a note."
+                : "Distavo turns any recording you put there into a note.")) {
             store(picked, key: recordingsKey)
             recordings = resolve(recordingsKey)
         }

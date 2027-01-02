@@ -103,6 +103,15 @@ final class SettingsModel: ObservableObject {
         return false
     }
 
+    /// Switched on where Apple Intelligence cannot write a note, the built-in way starts with the model that can.
+    var onDeviceSummaries: Binding<Bool> {
+        Binding(get: { self.draft.summarise.embeddedEnabled }, set: { on in
+            self.draft.summarise.embeddedEnabled = on
+            if on, self.draft.summarise.embeddedModel == EmbeddedSummaryModelCatalog.appleID, !self.controller.appleCanWriteNotes,
+               let model = self.controller.downloadableNoteModel { self.draft.summarise.embeddedModel = model.id }
+        })
+    }
+
     /// Title for the Summaries pane's server section depending on the backend mix.
     var summariesSectionTitle: String {
         draft.summarise.embeddedEnabled ? "Summarisation" : "Summarisation (Ollama)"

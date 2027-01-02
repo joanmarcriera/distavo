@@ -52,6 +52,8 @@ final class OnDeviceNotesOfferTests: XCTestCase {
         let text = OnDeviceNotesOffer.downloadText(EmbeddedSummaryModelCatalog.model(id: "gemma-4-e4b"))
         XCTAssertTrue(text.contains("about 5 GB"))
         XCTAssertTrue(text.contains("10 GB free"))
+        let here = OnDeviceNotesOffer.downloadText(EmbeddedSummaryModelCatalog.model(id: "gemma-4-e4b"), installed: true)
+        XCTAssertFalse(here.contains("GB"), here)
     }
 
     func testTheDownloadLineOnlyForADownloadedModelAndAWaitingTranscript() {

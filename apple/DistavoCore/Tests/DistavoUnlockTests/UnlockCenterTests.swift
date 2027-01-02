@@ -185,6 +185,23 @@ final class UnlockCenterTests: XCTestCase {
         XCTAssertEqual(store.restoreCalls, 2)
     }
 
+    /// Closing the code sheet unlocks nothing by itself: only what the store then reports does.
+    func testAnOfferCode() async {
+        let store = ScriptedPurchaseStore(newCustomer)
+        let c = center(store)
+        await c.refresh()
+        await c.codeSheetClosed(failed: true)
+        XCTAssertEqual(c.notice, UnlockText.codeFailed)
+        XCTAssertFalse(c.entitlement.isUnlocked)
+        await c.codeSheetClosed(failed: false)
+        XCTAssertEqual(c.notice, UnlockText.codeProcessing)
+        XCTAssertFalse(c.entitlement.isUnlocked)
+        store.evidenceNow.purchase = .owned
+        await c.codeSheetClosed(failed: false)
+        XCTAssertEqual(c.entitlement, .unlocked(.purchased))
+        XCTAssertNil(c.notice)
+    }
+
     /// A store that never answers must not stop recordings from being processed.
     func testASilentStoreDoesNotHoldNotes() async {
         let c = center(ScriptedPurchaseStore(newCustomer))   // refresh never called

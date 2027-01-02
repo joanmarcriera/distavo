@@ -56,7 +56,8 @@ struct QueueView: View {
             Divider()
             if controller.offersOnDeviceNotes { onDeviceNotesOffer }
             if let command = controller.ollamaCommandNeeded { ollamaSteps(command) }
-            if let model = controller.awaitedNoteModel { NoteModelDownload(model: model) }
+            if let model = controller.awaitedNoteModel { NoteModelDownload(model: model, controller: controller) }
+            if let server = controller.remoteOllamaNeeded { remoteOllama(server) }
             if items.isEmpty {
                 emptyState
             } else {
@@ -87,9 +88,9 @@ struct QueueView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Write the notes on this Mac?").font(.headline)
             if let model = controller.downloadableNoteModel {
-                Text(OnDeviceNotesOffer.downloadText(model)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Text(OnDeviceNotesOffer.downloadText(model, installed: controller.hasNoteModel(model))).font(.callout).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Download and Write Notes") { controller.writeNotesOnThisMac(model: model.id) }
+                    Button(controller.hasNoteModel(model) ? "Write Notes on This Mac" : "Download and Write Notes") { controller.writeNotesOnThisMac(model: model.id) }
                         .buttonStyle(.borderedProminent)
                     if controller.appleCanWriteNotes {
                         Button("Use Apple Intelligence") { controller.writeNotesOnThisMac() }.help(OnDeviceNotesOffer.text)
@@ -117,6 +118,7 @@ struct QueueView: View {
             if let reason = controller.appleIntelligenceHint {
                 Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if let warning = OllamaSetup.memoryWarning() { Text(warning).font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Text(verbatim: command).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 Button("Copy") {
@@ -127,6 +129,18 @@ struct QueueView: View {
                 Spacer()
                 if let url = URL(string: OllamaSetup.downloadPage) { Link("Download Ollama", destination: url) }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08))
+    }
+
+    /// A transcript waits for an Ollama on another computer.
+    private func remoteOllama(_ server: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("The note waits for Ollama").font(.headline)
+            Text(verbatim: OllamaSetup.remoteText(server)).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button("Open Settings") { controller.showSettings() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -345,22 +359,27 @@ private struct QueueRow: View {
     }
 }
 
-/// How far the note model's download is, while transcripts wait for it. Nothing once the model is there.
+/// Where the note model is, while transcripts wait for it. Nothing once the model is there.
 private struct NoteModelDownload: View {
     let model: EmbeddedSummaryModel
+    @ObservedObject var controller: WatcherController
     @State private var status: SummaryModelStatus?
 
     var body: some View {
         Group {
             switch status {
             case .downloading(let fraction):
-                line("Downloading the note model (\(Int(fraction * 100))%). The waiting notes are written when it ends.", fraction)
-            case .removed:
-                line("The note model was removed. Download it again in Settings > Summaries, or choose another way there.")
-            case .notDownloaded:
-                line("The note model is not downloaded yet. Distavo starts it by itself when there is enough free space.")
+                line("Downloading the note model (\(Int(fraction * 100))%). The waiting notes are written when it ends.", fraction) {
+                    Button("Cancel") { Task { await SummaryModelManager.shared.remove(model) } }
+                }
+            case .queued:
+                line("The note model is still to be downloaded. Distavo starts it by itself when there is enough free space and a network that is not a phone hotspot.") {
+                    Button("Cancel") { Task { await SummaryModelManager.shared.remove(model) } }
+                }
+            case .notDownloaded, .removed:
+                line("The notes wait for a model that is not on this Mac. \(OnDeviceNotesOffer.sizeText(model))") { download("Download") }
             case .failed(let why):
-                line("The note model could not be downloaded: \(why)")
+                line("The note model could not be downloaded: \(why)") { download("Try Again") }
             case .ready, nil:
                 EmptyView()
             }
@@ -373,10 +392,16 @@ private struct NoteModelDownload: View {
         }
     }
 
-    private func line(_ text: String, _ fraction: Double? = nil) -> some View {
+    @ViewBuilder private func download(_ title: String) -> some View {
+        Button(title) { controller.downloadNoteModel(model) }.buttonStyle(.borderedProminent)
+        Button("Open Settings") { controller.showSettings() }
+    }
+
+    private func line(_ text: String, _ fraction: Double? = nil, @ViewBuilder buttons: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-            if let fraction { ProgressView(value: fraction).accessibilityLabel("Model download") }
+            if let fraction { ProgressView(value: fraction).accessibilityLabel("Download of the note model") }
+            HStack { buttons() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

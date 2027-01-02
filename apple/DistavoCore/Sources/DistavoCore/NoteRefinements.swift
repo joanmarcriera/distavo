@@ -26,9 +26,10 @@ public enum NoteRefinements {
             if let note = StepVerifier.footerNote(checked) { notes.append(note) }
         }
         if config.summarise.resolveRelativeDates, let date = context.meetingDate {
+            let languages = [Prompt.spokenLanguage(transcript), context.noteLanguage].compactMap { $0 }
+            text = SpokenDays.resolve(note: text, recordingDate: date, timeZone: timeZone, languages: languages)
             // The task's due day first: once it is a date, `RelativeDates` leaves the line alone.
-            text = SpokenDue.resolve(note: text, recordingDate: date, timeZone: timeZone,
-                                     languages: [Prompt.spokenLanguage(transcript), context.noteLanguage].compactMap { $0 })
+            text = SpokenDue.resolve(note: text, recordingDate: date, timeZone: timeZone, languages: languages)
             text = RelativeDates.resolve(note: text, recordingDate: date, timeZone: timeZone)
         }
         return Result(text: text, notes: notes)

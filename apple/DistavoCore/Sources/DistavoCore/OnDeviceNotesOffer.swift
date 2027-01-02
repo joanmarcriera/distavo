@@ -17,11 +17,17 @@ public enum OnDeviceNotesOffer {
         isAppleSilicon ? models.first { $0.downloadMB > 0 } : nil
     }
 
-    public static func downloadText(_ model: EmbeddedSummaryModel) -> String {
-        "Distavo can write the notes on this Mac with its own model. It downloads about \(gigabytes(model.downloadMB)) GB once "
-            + "from huggingface.co, and needs \(gigabytes(model.downloadMB * SummaryModelReadiness.diskFactor)) GB free while it does. "
-            + "There is nothing else to install, and your recordings and notes never leave this Mac. The waiting notes are "
-            + "written when the download ends. You can change this in Settings > Summaries."
+    /// `installed`: it was downloaded before, and another way to write notes was chosen since.
+    public static func downloadText(_ model: EmbeddedSummaryModel, installed: Bool = false) -> String {
+        let change = " You can change this in Settings > Summaries."
+        if installed { return "Distavo can write the notes on this Mac with its own model, which is already downloaded." + change }
+        return "Distavo can write the notes on this Mac with its own model. " + sizeText(model)
+            + " There is nothing else to install. The waiting notes are written when the download ends." + change
+    }
+
+    public static func sizeText(_ model: EmbeddedSummaryModel) -> String {
+        "It downloads about \(gigabytes(model.downloadMB)) GB once from huggingface.co, and needs "
+            + "\(gigabytes(model.downloadMB * SummaryModelReadiness.diskFactor)) GB free while it does."
     }
 
     private static func gigabytes(_ mb: Int) -> Int { Int((Double(mb) / 1000).rounded()) }

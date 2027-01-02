@@ -181,6 +181,14 @@ public final class UnlockCenter: ObservableObject {
         if entitlement == .unknown { notice = UnlockText.restoreFailed }
     }
 
+    /// The App Store's own sheet for a code was closed: the store says what it was worth. The sheet also reports success
+    /// when nothing was redeemed on some systems, so this never unlocks by itself (unlike `buy`).
+    public func codeSheetClosed(failed: Bool) async {
+        notice = nil
+        await storeChanged()
+        if !entitlement.isUnlocked { notice = failed ? UnlockText.codeFailed : UnlockText.codeProcessing }
+    }
+
     /// A count that cannot be saved is only kept until Distavo quits: that errs on the customer's side.
     private func save() {
         do {

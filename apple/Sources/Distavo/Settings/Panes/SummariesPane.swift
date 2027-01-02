@@ -11,8 +11,8 @@ struct SummariesPane: View {
         Section(model.summariesSectionTitle) {
             if model.offersOnDeviceSummaryToggle {
                 Toggle("Offer on-device summaries (preview)",
-                       isOn: $model.draft.summarise.embeddedEnabled)
-                    .withHelp("Adds a ‘Built-in (this Mac)’ backend below. It needs no server. Where this Mac can run it, you can choose Gemma 4, which is downloaded once. Apple Intelligence needs macOS 26 and has a small context window, so long meetings are summarised in parts and the notes are less detailed. Off by default; switch it on to try it.")
+                       isOn: model.onDeviceSummaries)
+                    .withHelp("Adds a ‘Built-in (this Mac)’ backend below. It needs no server. \(SummaryModelEdition.offersDownloadedModels ? "Where this Mac can run it, you can choose Gemma 4, which is downloaded once. " : "")Apple Intelligence needs macOS 26 and has a small context window, so long meetings are summarised in parts and the notes are less detailed. Off by default; switch it on to try it.")
             }
             Picker("Backend", selection: $model.draft.summarise.backend) {
                 Text("Server (GPU)").tag("server")
@@ -35,7 +35,7 @@ struct SummariesPane: View {
         Section("Ollama server") {
             HStack {
                 TextField("Server Ollama URL", text: $model.draft.summarise.server.url)
-                ServerHelpButton(kind: .ollama)
+                ServerHelpButton(kind: .ollama, model: model.draft.summarise.server.model)
             }
             TextField("Server model", text: $model.draft.summarise.server.model)
             BiggerModelField(model: model)
@@ -44,7 +44,7 @@ struct SummariesPane: View {
         Section("Ollama on this Mac") {
             HStack {
                 TextField("Local Ollama URL", text: $model.draft.summarise.local.url)
-                ServerHelpButton(kind: .ollama)
+                ServerHelpButton(kind: .ollama, model: model.draft.summarise.local.model)
             }
             TextField("Local model", text: $model.draft.summarise.local.model)
             Toggle("Allow local Ollama fallback (loads this Mac)",

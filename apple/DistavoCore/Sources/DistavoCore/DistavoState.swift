@@ -193,6 +193,8 @@ public enum DistavoState {
         private func remove(_ url: URL) { try? fm.removeItem(at: url) }
 
         public func isDone(_ base: String) -> Bool { exists(notePath(base)) || exists(marker(base, "done")) }
+        /// Distavo wrote a note with this work folder before.
+        public var hasWrittenANote: Bool { !markers(suffix: "done").isEmpty }
         public func isProcessing(_ base: String) -> Bool { exists(marker(base, "processing")) }
         public func isFailed(_ base: String) -> Bool { exists(marker(base, "failed")) }
         /// True when `base` carries a `.tooshort` marker for the file as it

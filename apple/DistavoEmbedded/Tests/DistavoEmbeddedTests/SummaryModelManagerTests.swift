@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import Network
 import DistavoCore
 @testable import DistavoEmbedded
 
@@ -276,6 +277,108 @@ final class SummaryModelManagerTests: XCTestCase {
             if !SummaryModelStore.isVerified(EmbeddedSummaryModelCatalog.model(id: "gemma-4-e4b")) {
                 XCTAssertTrue(error is RetryableDependencyError)
             }
+        }
+    }
+
+    // MARK: Interrupted, repeated and cancelled downloads
+
+    func testAnInstalledModelIsNeverFetchedAgain() async throws {
+        let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let model = tinyModel(), calls = Box()
+        let manager = SummaryModelManager(root: root, coordinator: ModelCoordinator(),
+                                          fetch: fetching(["config.json": Data("{}".utf8), "model.safetensors": Data("weights".utf8)], calls: calls))
+        try await manager.download(model)
+        await manager.startDownload(model)
+        await manager.finishDownload(model)
+        XCTAssertEqual(calls.all.count, 2, "one call for each file, all from the first download")
+        XCTAssertTrue(SummaryModelStore.isVerified(model, root: root))
+    }
+
+    func testAskedForButNotStartedIsNotTheSameAsNeverAskedFor() async {
+        let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let gemma = EmbeddedSummaryModelCatalog.model(id: "gemma-4-e4b")
+        let asked = SummaryModelManager(root: root, coordinator: ModelCoordinator(), fetch: fetching([:]))
+        let never = SummaryModelManager(root: root, coordinator: ModelCoordinator(), fetch: fetching([:]), optIn: .inMemory())
+        let a = await asked.status(gemma), n = await never.status(gemma)
+        XCTAssertEqual(a, .queued)
+        XCTAssertEqual(n, .notDownloaded, "the queue then shows a Download button, not a promise")
+    }
+
+    /// The real fetch against a server that drops the connection: what came stays, and only the rest is asked for.
+    func testAnInterruptedDownloadGoesOnWhereItStopped() async throws {
+        let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let whole = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
+        let server = try await DroppingServer.start(body: whole, dropsAfter: 200_000)
+        defer { server.stop() }
+        let file = root.appendingPathComponent("weights"), received = Count()
+        do { try await urlSessionFetch(url: server.url, destination: file) { received.add($0) }; XCTFail("the first try is cut off") } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let held = SummaryModelStore.size(of: file.appendingPathExtension("part"))
+        XCTAssertGreaterThan(held, 0)
+        try await urlSessionFetch(url: server.url, destination: file) { received.add($0) }
+        XCTAssertEqual(try Data(contentsOf: file), whole)
+        XCTAssertEqual(server.ranges, [nil, "bytes=\(held)-"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.appendingPathExtension("part").path))
+    }
+
+    /// A server that ignores the range sends everything: the old part must not stay in front of it.
+    func testAServerWithoutRangesStartsTheFileAgain() async throws {
+        let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let whole = Data("the whole file".utf8)
+        let server = try await DroppingServer.start(body: whole, dropsAfter: nil, ranges: false)
+        defer { server.stop() }
+        let file = root.appendingPathComponent("weights")
+        try Data("old part".utf8).write(to: file.appendingPathExtension("part"))
+        try await urlSessionFetch(url: server.url, destination: file) { _ in }
+        XCTAssertEqual(try Data(contentsOf: file), whole)
+    }
+
+    final class Count: @unchecked Sendable {
+        private let lock = NSLock(); private var n: Int64 = 0
+        func add(_ x: Int64) { lock.withLock { n += x } }
+    }
+}
+
+/// A small HTTP server on this Mac: it cuts the first answer off after `dropsAfter` bytes and knows `Range`.
+private final class DroppingServer: @unchecked Sendable {
+    private let listener: NWListener, body: Data, dropsAfter: Int?, knowsRanges: Bool
+    private let lock = NSLock(); private var seen: [String?] = []
+    var ranges: [String?] { lock.withLock { seen } }
+    var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/weights")! }
+
+    private init(body: Data, dropsAfter: Int?, ranges: Bool) throws {
+        let p = NWParameters.tcp
+        p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: p)
+        self.body = body; self.dropsAfter = dropsAfter; knowsRanges = ranges
+    }
+
+    static func start(body: Data, dropsAfter: Int?, ranges: Bool = true) async throws -> DroppingServer {
+        let s = try DroppingServer(body: body, dropsAfter: dropsAfter, ranges: ranges)
+        s.listener.newConnectionHandler = { [weak s] c in s?.answer(c) }
+        s.listener.start(queue: .global())
+        while s.listener.port == nil || s.listener.port == .any { try await Task.sleep(nanoseconds: 10_000_000) }
+        return s
+    }
+
+    func stop() { listener.cancel() }
+
+    private func answer(_ c: NWConnection) {
+        c.start(queue: .global())
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, _, _ in
+            let asked = String(decoding: data ?? Data(), as: UTF8.self)
+            let range = asked.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") }
+                .map { $0.dropFirst(6).trimmingCharacters(in: .whitespaces) }
+            let first = lock.withLock { seen.append(range); return seen.count == 1 }
+            let from = knowsRanges ? range.flatMap { Int($0.dropFirst(6).dropLast()) } ?? 0 : 0
+            let part = body.dropFirst(from)
+            var head = from > 0 ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(from)-\(body.count - 1)/\(body.count)\r\n" : "HTTP/1.1 200 OK\r\n"
+            head += "Content-Length: \(part.count)\r\nConnection: close\r\n\r\n"
+            let sent = first ? part.prefix(dropsAfter ?? part.count) : part
+            c.send(content: Data(head.utf8) + sent, completion: .contentProcessed { _ in
+                // Time for the client to take the bytes before the connection goes.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { c.cancel() }
+            })
         }
     }
 }

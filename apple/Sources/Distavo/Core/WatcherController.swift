@@ -317,7 +317,8 @@ final class WatcherController: ObservableObject {
             }
             notifier.notify(title: "Welcome to Distavo",
                             body: config.transcribe.backend == "embedded"
-                                ? "Record a meeting from the menu bar, or put a recording in your recordings folder. After the first one, Distavo shows you how its note can be written."
+                                ? (MeetingCaptureController.isSupported ? "Record a meeting from the menu bar, or put a recording in your recordings folder."
+                                    : "Put a recording in your recordings folder.") + " After the first one, Distavo shows you how its note can be written."
                                 : "Choose your folders and point Distavo at your WhisperX & Ollama servers to begin.")
             if !tourWaitsForSetup { markOnboarded() }
         }

@@ -187,7 +187,12 @@ struct NotesView: View {
         if !model.loaded {
             Spacer(); ProgressView(); Spacer()
         } else if model.entries.isEmpty {
-            emptyMessage("No notes yet. Process a recording and its note appears here.")
+            if controller.transcriptsWaiting.isEmpty {
+                emptyMessage("No notes yet. Process a recording and its note appears here.")
+            } else {
+                emptyMessage("No notes yet. A transcript is ready and its note is waiting.")
+                Button("Show What It Needs\u{2026}") { controller.showProcessingQueue() }.padding(.bottom, 24)
+            }
         } else if rows.isEmpty {
             emptyMessage(model.showsMatches ? "No note or transcript matches." : "No title matches.")
         } else {

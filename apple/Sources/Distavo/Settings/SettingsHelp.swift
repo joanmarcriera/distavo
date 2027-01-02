@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import DistavoCore
 
 /// A small "(?)" button that reveals explanatory text in a popover.
 struct HelpButton: View {
@@ -28,6 +29,8 @@ struct HelpButton: View {
 struct ServerHelpButton: View {
     enum Kind { case whisperx, ollama }
     let kind: Kind
+    /// The model the setting beside this button asks for; empty = the one that fits this Mac.
+    var model = ""
     @State private var show = false
 
     var body: some View {
@@ -99,8 +102,9 @@ struct ServerHelpButton: View {
             return """
             # macOS, via Homebrew
             brew install ollama
-            ollama serve
-            ollama pull llama3.1:8b
+            brew services start ollama
+            sleep 3
+            \(OllamaSetup.pullCommand(model: model.isEmpty ? OllamaSetup.recommendedModel() : model))
             """
         }
     }

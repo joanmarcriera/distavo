@@ -55,6 +55,8 @@ public enum RelativeDates {
             Phrase(pattern: #"this week|esta semana|aquesta setmana"#, kind: .thisWeek),
             Phrase(pattern: #"next month|el mes que viene|el próximo mes|el proximo mes|el mes que ve|el mes vinent"#, kind: .nextMonth),
             Phrase(pattern: #"today|hoy|avui"#, kind: .dayOffset(0)),
+            Phrase(pattern: #"(?:the )?day after tomorrow|demà passat|dema passat|pasado mañana"#, kind: .dayOffset(2)),
+            Phrase(pattern: #"(?:the )?day before yesterday|abans d['’]ahir|antes de ayer|anteayer"#, kind: .dayOffset(-2)),
             Phrase(pattern: #"tomorrow|demà|dema"#, kind: .dayOffset(1)),
             // "mañana" alone is tomorrow; "la/esta/por la mañana" is the morning.
             Phrase(pattern: #"(?<!la |esta |una |cada )mañana"#, kind: .dayOffset(1)),
@@ -79,7 +81,7 @@ public enum RelativeDates {
     private static let explicitDate: NSRegularExpression = {
         let m = "(?:\(monthNames))\\.?"
         let p = "\\b\\d{1,2}(?:st|nd|rd|th)?(?:\\s+(?:de|of)\\s+|\\s*d['’]|\\s+)\(m)(?![\\p{L}])"
-            + "|(?<![\\p{L}])\(m)\\s+\\d{1,2}\\b"
+            + "|(?<![\\p{L}])\(m)\\s+\\d{1,2}(?:st|nd|rd|th)?\\b"
             + "|(?<![\\p{L}])\(m)\\s+\\d{4}\\b"
             + "|\\b\\d{4}-\\d{2}-\\d{2}\\b"
             + "|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b"
@@ -153,6 +155,8 @@ public enum RelativeDates {
             for m in regex.matches(in: line, range: whole) {
                 guard !taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) else { continue }
                 if ns.substring(with: m.range) == "Domingo" { taken.append(m.range); continue }
+                // "the invoice sent last Thursday": a day that is over is not the coming one.
+                if case .weekday = kind, isPast(ns, m.range) { taken.append(m.range); continue }
                 // Already followed by a bracket ("Friday (interpreted from ...)", or our own date): leave it.
                 let after = ns.substring(from: m.range.location + m.range.length)
                 if after.drop(while: { $0 == " " }).hasPrefix("(") { taken.append(m.range); continue }
@@ -168,6 +172,13 @@ public enum RelativeDates {
             out.insert(contentsOf: " (\(text))", at: idx.lowerBound)
         }
         return out
+    }
+
+    private static func isPast(_ line: NSString, _ day: NSRange) -> Bool {
+        let before = line.substring(to: day.location), after = line.substring(from: day.location + day.length)
+        return before.range(of: #"\b(last|past)\s+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || after.range(of: #"^\s+(pasado|passat)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || after.range(of: #"^[^.;()]{0,20}\(before the meeting\)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     // MARK: Formatting

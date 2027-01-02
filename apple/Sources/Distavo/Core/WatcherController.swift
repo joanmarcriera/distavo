@@ -317,7 +317,8 @@ final class WatcherController: ObservableObject {
             }
             notifier.notify(title: "Welcome to Distavo",
                             body: config.transcribe.backend == "embedded"
-                                ? "Transcription runs on this Mac out of the box. Add your Ollama server (for summaries) in Settings to begin."
+                                ? (MeetingCaptureController.isSupported ? "Record a meeting from the menu bar, or put a recording in your recordings folder."
+                                    : "Put a recording in your recordings folder.") + " After the first one, Distavo shows you how its note can be written."
                                 : "Choose your folders and point Distavo at your WhisperX & Ollama servers to begin.")
             if !tourWaitsForSetup { markOnboarded() }
         }
@@ -756,6 +757,7 @@ final class WatcherController: ObservableObject {
                                          + "Settings > Summaries." + (transcribed ? onDeviceNotesHint : "")))
             }
             refreshFailedRecordings()   // the menu line and "Open Transcript", also in the middle of a long pass
+            openQueueForFirstNote()
         case .deferred:
             status = "Waiting to retry: \(result.base)"
             log("Deferred — \(result.message): \(result.base)")
@@ -764,6 +766,7 @@ final class WatcherController: ObservableObject {
                 notifier.notify(title: "Recording is still waiting", body: "\(result.base): \(notice)")
             }
             refreshFailedRecordings()
+            openQueueForFirstNote()   // Ollama is there without the model: the command is in the queue
         case .failed:
             status = "Failed: \(result.base)"
             lastError = "\(result.base): \(result.message)"

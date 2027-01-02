@@ -234,9 +234,9 @@ final class AppTourTests: XCTestCase {
     }
 
     func testWhatsNewStepsRespectBothEnds() {
-        // Catalogue steps are 1.24.0 to 1.27.0: a window that ends before them, or starts after them, holds none.
+        // Catalogue steps are 1.24.0 to 1.29.0: a window that ends before them, or starts after them, holds none.
         XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.20.0")!, upTo: TourVersion("1.23.9")!, edition: .direct).isEmpty)
-        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.27.0")!, upTo: TourVersion("1.30.0")!, edition: .direct).isEmpty)
+        XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.29.0")!, upTo: TourVersion("1.32.0")!, edition: .direct).isEmpty)
         // Starting at 1.24.0 holds the 1.25.0 steps only; ending at 1.24.0 holds the 1.24.0 ones only.
         XCTAssertTrue(TourCatalog.whatsNewSteps(after: TourVersion("1.24.0")!, upTo: TourVersion("1.25.0")!, edition: .direct)
             .allSatisfy { $0.since == "1.25.0" })
@@ -262,7 +262,7 @@ final class AppTourTests: XCTestCase {
     }
 
     func testUpgradeWithNoStepsInBetweenIsNothing() {
-        XCTAssertEqual(plan("1.30.0", lastSeen: "1.27.0"), .nothing)
+        XCTAssertEqual(plan("1.32.0", lastSeen: "1.29.0"), .nothing)
     }
 
     func testOptingOutSuppressesOnlyTheAutomaticWhatsNew() {

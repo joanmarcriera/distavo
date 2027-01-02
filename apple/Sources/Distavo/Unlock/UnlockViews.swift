@@ -1,6 +1,7 @@
 #if UNLOCK_ENABLED
 import DistavoCore
 import DistavoUnlock
+import StoreKit
 import SwiftUI
 
 // What is said about the unlock, and where (docs/unlock-design.md): one line in the Notes window, a section in Settings >
@@ -66,7 +67,7 @@ struct WaitingNotesSheet: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 500)   // three buttons and the spinner, with a long price
     }
 }
 
@@ -95,6 +96,7 @@ private struct UnlockButtons: View {
             Button(unlock.price.map { "Unlock for \($0)" } ?? "Unlock") { Task { await unlock.buy() } }
                 .disabled(unlock.busy || unlock.price == nil)
             Button("Restore Purchases") { Task { await unlock.restore() } }.disabled(unlock.busy)
+            if #available(macOS 15, *) { RedeemCodeButton(unlock: unlock) }
             if unlock.busy { ProgressView().controlSize(.small) }
         }
         if let notice = unlock.notice {
@@ -103,6 +105,24 @@ private struct UnlockButtons: View {
             Text("The price could not be loaded from the App Store. Distavo will try again.")
                 .font(.callout).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Apple's sheet for an offer code (App Store Connect > Distavo Unlock > Offer Codes). macOS 14 has no such sheet: there
+/// the code is redeemed in the App Store, and Restore Purchases finds it.
+@available(macOS 15, *)
+private struct RedeemCodeButton: View {
+    @ObservedObject var unlock: UnlockCenter
+    @State private var shown = false
+
+    var body: some View {
+        Button("Redeem Code…") { shown = true }
+            .disabled(unlock.busy)
+            .offerCodeRedemption(isPresented: $shown) { result in
+                var failed = false
+                if case .failure = result { failed = true }
+                Task { await unlock.codeSheetClosed(failed: failed) }
+            }
     }
 }
 #endif

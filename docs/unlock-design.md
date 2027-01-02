@@ -101,6 +101,15 @@ Conditions:
 - Alternative, not built: compare `originalPurchaseDate` with the date of the price change. It needs one version instead of
   two, but the date must be fixed before the build is submitted, and price changes do not reach every country at once.
 
+## Free codes for reviewers
+
+Apple no longer offers promo codes for purchases; offer codes replace them, and they work for a one-time purchase on
+macOS 15 or later. The unlock's buttons have "Redeem Code…" there (`RedeemCodeButton`), which opens Apple's own sheet.
+Codes are made in App Store Connect once 1.29.0 is on sale and the purchase is approved: App > In-App Purchases >
+Distavo Unlock > Offer Codes, a free offer, one-time codes. Apple's limits: at least 500 codes a batch, 6 months at most,
+one code per customer and offer. [Apple's page](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/create-offer-codes-for-in-app-purchases/).
+Not tested yet: redeeming a real code, which needs the approved purchase.
+
 ## What the owner does
 
 The three (owner) steps above. Before submitting V, test a purchase, a

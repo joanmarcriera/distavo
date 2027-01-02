@@ -271,6 +271,7 @@ extension Pipeline {
         context.summaryNotes += DayMapNotes.secondLook(workDir: workDir, base: sourceBase,
                                                        segments: TranscriptSegments.load(workDir: workDir, base: base)?.segments ?? [])
         context.pinOwnerName = cfg.summarise.nameCheck
+        context.wholeTranscript = transcript
         if case .ollama = target {
             context.verifySteps = cfg.summarise.verifySteps   // D059
             context.spokenDays = cfg.summarise.resolveRelativeDates

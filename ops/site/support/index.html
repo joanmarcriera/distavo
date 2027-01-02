@@ -20,6 +20,7 @@
     <nav class="nav" aria-label="Primary">
       <a class="brand" href="/"><span class="brand-mark"></span><span>Distavo</span></a>
       <div class="nav-links">
+        <a class="nav-buy" href="https://apps.apple.com/us/app/distavo/id6785437932">Mac App Store</a>
         <a href="/">Home</a>
         <a href="/privacy/">Privacy</a>
         <a href="/feedback/">Feedback</a>
@@ -30,13 +31,16 @@
   <main id="main" class="page-main">
     <span class="eyebrow" style="color: var(--muted); border-color: var(--line)">Support</span>
     <h1>Get Distavo running cleanly.</h1>
-    <p>Distavo is a macOS menu-bar app that records meetings and turns them into Markdown meeting notes, with on-device transcription and an Ollama server you control.</p>
+    <p>Distavo is a macOS menu-bar app that records meetings and turns them into Markdown meeting notes, with on-device transcription and a summary engine you choose: Ollama or Apple Intelligence.</p>
 
     <h2>Requirements</h2>
     <ul class="list">
       <li>macOS 14 or later; the built-in meeting recorder needs macOS 14.4 or later.</li>
       <li>Apple Silicon for the built-in on-device transcription. On other Macs, point Distavo at a WhisperX HTTP endpoint you run or trust.</li>
-      <li>A reachable Ollama HTTP endpoint with a summarisation model pulled.</li>
+      <li>For the notes, one of these: a reachable Ollama HTTP endpoint with a model pulled, or Apple Intelligence on macOS 26 or later (opt-in preview, not for Catalan, less detailed on long meetings). Until one of them is set up, your recordings are kept and wait.</li>
+      <li>The free direct download from GitHub also offers a larger on-device model (Gemma). The Mac App Store edition does not.</li>
+      <li>The Catalan and Spanish models need 16 GB of memory or more.</li>
+      <li>The app is in English.</li>
       <li>Folders you are comfortable using for recordings, notes, and working files.</li>
     </ul>
 

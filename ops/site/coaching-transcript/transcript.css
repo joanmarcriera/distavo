@@ -1,0 +1,14 @@
+/* Only for /coaching-transcript/; the rest comes from /assets/site.css */
+.tool { display: grid; gap: 14px; max-width: 760px; }
+.tool label { display: block; font-weight: 600; }
+.tool textarea { width: 100%; min-height: 130px; font: inherit; padding: 10px; border: 1px solid #76808e; border-radius: 8px; background: #fff; color: inherit; }
+.tool select, .tool input[type=file] { font: inherit; padding: 6px; max-width: 100%; }
+.tool button { font: inherit; cursor: pointer; justify-self: start; }
+.tool button:disabled { opacity: .5; cursor: default; }
+#speakers { display: grid; gap: 8px; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.checks li { border-left: 4px solid var(--line); padding: 2px 0 2px 10px; }
+.checks .good { border-color: var(--green); } .checks .bad { border-color: var(--rust); } .checks .look { border-color: var(--blue); }
+#preview { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 16px; }
+#preview p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }

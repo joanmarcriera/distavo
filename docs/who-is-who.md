@@ -26,8 +26,10 @@ French, German, Dutch, Italian and Portuguese.
 | | greetings and owner | 31 | 1 | 4 |
 
 The rule about the owner was added after the Catalan meeting among the nine, where nobody greets the owner. The one
-mistake left is a job for a dealer who is not in the meeting. Not measured: real recordings, other models, and meetings
-with more than two people.
+mistake left is a job for a dealer who is not in the meeting. Not measured: real recordings, other models.
 
 After a review made the rules stricter the same day, twelve meetings were run again with the date rule on as well (24 notes):
 no task went to the wrong person. Tasks of people outside the meeting say "unassigned".
+
+Three invented meetings with three people (two in English, one in Spanish), two notes each, the same day: no task went to the wrong
+person. In the Spanish one every task said "unassigned", because with three people the greetings only say who a speaker is not.

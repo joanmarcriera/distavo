@@ -674,8 +674,10 @@ public struct Config: Codable, Equatable {
         // New installs shrink WAV recordings once the note exists; existing
         // files keep their originals unless the user opts in (Vikunja #2061).
         cfg.compactRecordingsAfterNote = true
-        // Fresh installs pair the gemma4:26b default with the facts-first prompt (#2063).
+        // Fresh installs pair the Gemma 4 default with the facts-first prompt (#2063).
         cfg.summarise.promptStyle = .factsFirst
+        // ...and ask Ollama for a model that fits this Mac's memory, not for the 17 GB one everywhere.
+        cfg.summarise.server.model = OllamaSetup.recommendedModel(memoryBytes: memoryBytes)
         // Fresh installs follow the meeting's language for the note prose too (#2147).
         cfg.summarise.noteLanguage = "auto"
         // Fresh installs pick the note template per recording from the participants (#3582), so a
@@ -697,6 +699,7 @@ public struct Config: Codable, Equatable {
         cfg.notes.linkDuplicateCalls = true
         // ...and see the note's warnings under its title, not only in the footer (D082).
         cfg.notes.warningsOnTop = true
+        cfg.notes.factsAtEnd = true   // the note opens with its summary
         // Fresh installs let the recorder try other microphones when the first is silent (#4039).
         cfg.recording.micAutoSwitch = true
         // ...and stop a forgotten recording (kept) after three unanswered silence notices (D027).

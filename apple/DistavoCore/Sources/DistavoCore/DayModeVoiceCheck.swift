@@ -354,7 +354,8 @@ public enum DayModeDisposal {
     /// `DayModeTests.testOwnerAbsent…` fails when the pipeline writes a kind that is missing here.
     static let sidecarKinds: Set<String> = [
         "wav", "transcript", "segments", "speakers", "language", "call", "also-captured", "speaker-names",
-        "scratchpad", "bookmarks", "sheet-offered", "calendar", "vault", "day", "guard", "ask-later", "title", "input", "daymap", "daylog"]
+        "scratchpad", "bookmarks", "sheet-offered", "calendar", "vault", "day", "guard", "ask-later", "title", "input", "daymap", "daylog",
+        "waiting", "waiting-result"]
 
     static func isSidecar(_ name: String, of base: String) -> Bool {
         guard name.hasPrefix(base + ".") else { return false }

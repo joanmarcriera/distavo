@@ -102,6 +102,9 @@ struct NotesView: View {
             SplitRecordingSheet(entry: entry, controller: controller, close: { splitting = nil })
         }
         .sheet(item: $renaming) { entry in renameSheet(entry) }
+        #if EDITION_APPSTORE
+        .modifier(RatingRequestModifier(controller: controller, model: model))
+        #endif
         #if UNLOCK_ENABLED
         .sheet(isPresented: Binding(get: { controller.showsUnlockSheet }, set: { controller.showsUnlockSheet = $0 })) {
             WaitingNotesSheet(controller: controller, unlock: controller.unlock)
@@ -184,7 +187,12 @@ struct NotesView: View {
         if !model.loaded {
             Spacer(); ProgressView(); Spacer()
         } else if model.entries.isEmpty {
-            emptyMessage("No notes yet. Process a recording and its note appears here.")
+            if controller.transcriptsWaiting.isEmpty {
+                emptyMessage("No notes yet. Process a recording and its note appears here.")
+            } else {
+                emptyMessage("No notes yet. A transcript is ready and its note is waiting.")
+                Button("Show What It Needs\u{2026}") { controller.showProcessingQueue() }.padding(.bottom, 24)
+            }
         } else if rows.isEmpty {
             emptyMessage(model.showsMatches ? "No note or transcript matches." : "No title matches.")
         } else {

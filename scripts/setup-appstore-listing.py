@@ -226,6 +226,8 @@ def setup_version(client: AscClient, version: dict, listing: dict, languages: di
 # Distavo's retail price. Set 2026-09-06, replacing the original free listing, so
 # the Mac App Store, the Setapp reference price and distavo.com all agree — Setapp
 # will not consider an app with no stated price (see docs/setapp-submission.md).
+# From 1.29.0 the app is a free download and this is the price of the one-time unlock (apple/metadata/unlock.json).
+# setup_price() never touches a price that exists, so it cannot put the app back on sale at this price.
 RETAIL_PRICE_USD = "29.00"
 
 
@@ -300,6 +302,8 @@ def setup_review_detail(client: AscClient, version_id: str) -> None:
     notes_file = ROOT / "apple" / "metadata" / "review-notes.txt"
     if notes_file.exists():
         attrs["notes"] = notes_file.read_text().strip()
+        if len(attrs["notes"]) > 4000:  # Apple's limit
+            sys.exit(f"{notes_file.name}: {len(attrs['notes'])} characters, Apple takes 4000 at most")
     existing = client.get(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")
     if existing.get("data"):
         patch_missing(client, "appStoreReviewDetails", "/v1/appStoreReviewDetails",
@@ -355,9 +359,8 @@ def upload_screenshots(client: AscClient, ver_loc_id: str, folder: Path) -> None
             return
         desktop = created["data"]
 
-    have = {s["attributes"].get("fileName")
-            for s in client.get(
-                f"/v1/appScreenshotSets/{desktop['id']}/appScreenshots")["data"]}
+    uploaded = client.get(f"/v1/appScreenshotSets/{desktop['id']}/appScreenshots")["data"]
+    have = {s["attributes"].get("fileName") for s in uploaded}
     for png in pngs:
         if png.name in have:
             print(f"screenshot {png.name}: already uploaded")
@@ -388,6 +391,13 @@ def upload_screenshots(client: AscClient, ver_loc_id: str, folder: Path) -> None
                                      "sourceFileChecksum": hashlib.md5(data).hexdigest()}}},
             f"commit screenshot {png.name}",
         )
+    # A new version starts with the previous one's pictures: take those away that are no longer in the folder. Last, so
+    # that the store is never left without one and the new ones keep their order.
+    wanted = {png.name for png in pngs}
+    for shot in uploaded:
+        if shot["attributes"].get("fileName") not in wanted:
+            client.mutate("DELETE", f"/v1/appScreenshots/{shot['id']}", None,
+                          f"remove old screenshot {shot['attributes'].get('fileName')}")
 
 
 def main() -> int:

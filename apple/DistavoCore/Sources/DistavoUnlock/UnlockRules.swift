@@ -152,5 +152,7 @@ public enum UnlockText {
     public static let unverified = "The App Store's answer could not be verified, so nothing was unlocked. Try Restore Purchases in a few minutes."
     public static let unavailable = "The App Store is not offering the unlock right now. Try again later."
     public static let nothingToRestore = "No earlier purchase was found for this Apple Account."
+    public static let codeFailed = "The code could not be used. Check it and try again, or redeem it in the App Store."
+    public static let codeProcessing = "If the App Store accepted your code, the unlock arrives in a moment."
     public static let restoreFailed = "The App Store could not be reached. Try again later."
 }

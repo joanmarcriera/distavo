@@ -1,0 +1,20 @@
+# The first note, without Ollama
+
+A person who installs Distavo and has no Ollama gets a transcript and no note. They must meet one way out without
+looking for it:
+
+1. **Apple Intelligence is ready:** the Processing Queue offers it (`OnDeviceNotesOffer`).
+2. **Anything else, with Ollama expected on this Mac:** the queue shows what to install, with the command for the model
+   this Mac can run (`OllamaSetup`). If Apple Intelligence is off or still downloading, one line says so.
+
+The queue opens by itself once, the first time a transcript waits and no note exists yet, and never while recording.
+After that the menu line, the notification and the empty Notes window lead to it.
+
+The steps follow the Ollama that would be used (server, this Mac, or the local fallback). One on another computer gets a
+line with its address instead of a command. The steps go away while Distavo writes a waiting note. Only Distavo's own
+notes count as "a note": a notes folder may hold other Markdown, such as an Obsidian vault.
+
+A new install asks Ollama for `gemma4:e2b` under 16 GB of memory, with a warning (no Mac that small was tried),
+`gemma4:e4b` under 24 GB of memory, `gemma4:12b` from 24 GB and `gemma4:26b` from 32 GB,
+the same as the table on distavo.com/setup/. Before 1.29.0 it asked for `gemma4:26b` (17 GB) on every Mac. A
+configuration that exists already keeps its model.

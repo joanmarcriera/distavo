@@ -37,8 +37,10 @@ enum SandboxFolders {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
         panel.message = message
         panel.prompt = "Grant access"
+        NSApp.activate(ignoringOtherApps: true)   // a menu-bar app: the panel could open behind other windows
         return panel.runModal() == .OK ? panel.url : nil
     }
 
@@ -46,12 +48,14 @@ enum SandboxFolders {
     @MainActor
     static func ensureAccess() -> (recordings: URL?, notes: URL?) {
         var recordings = resolve(recordingsKey)
-        if recordings == nil, let picked = prompt("Choose your recordings folder") {
+        if recordings == nil, let picked = prompt("Choose a folder for your recordings. "
+            + (MeetingCaptureController.isSupported ? "Distavo saves them there, and turns any recording you put there into a note."
+                : "Distavo turns any recording you put there into a note.")) {
             store(picked, key: recordingsKey)
             recordings = resolve(recordingsKey)
         }
         var notes = resolve(notesKey)
-        if notes == nil, let picked = prompt("Choose your notes folder") {
+        if notes == nil, let picked = prompt("Now choose a folder for your notes. Each note is a text file you can open in any app.") {
             store(picked, key: notesKey)
             notes = resolve(notesKey)
         }

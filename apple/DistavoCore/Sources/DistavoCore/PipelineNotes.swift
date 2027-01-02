@@ -33,7 +33,8 @@ extension Pipeline {
         let notes = config.notes
         // #2946: the event title replaces the first `# ` heading of the BODY (frontmatter is
         // added below, so it can never be mistaken for the heading); the section order is untouched.
-        let body = calendar.map { CalendarTitle.retitle(note: body, title: $0.title) } ?? body
+        let titled = calendar.map { CalendarTitle.retitle(note: body, title: $0.title) } ?? body
+        let body = notes.factsAtEnd ? FactsAtEnd.move(in: titled) : titled
         // An incomplete summary is the one warning shown with every notes setting (`NoteWarnings.Signals.incompleteSummary`).
         let incompleteOnly = warnings.incompleteSummary ? [SummaryCompleteness.warning] : []
         if notes == NotesConfig() { return incompleteOnly.isEmpty ? body + footer : NoteWarnings.insert(incompleteOnly, into: body + footer) }

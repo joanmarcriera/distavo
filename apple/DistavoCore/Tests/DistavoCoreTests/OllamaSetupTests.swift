@@ -58,4 +58,13 @@ final class OllamaSetupTests: XCTestCase {
     func testAMacWithLittleMemoryIsTold() {
         XCTAssertNotNil(OllamaSetup.memoryWarning(memoryBytes: gb(8))); XCTAssertNil(OllamaSetup.memoryWarning(memoryBytes: gb(16)))
     }
+
+    func testOnlyAPlainModelNameReachesTheCommandToPaste() {
+        for name in ["gemma4:12b", "hf.co/someone/Model-GGUF:Q4_K_M", "registry.local:5000/team/model"] {
+            XCTAssertEqual(OllamaSetup.pullCommand(model: name), "ollama pull \(name)")
+        }
+        for name in ["", "x; rm -rf ~", "x\nwhoami", "gemma4\n", "$(id)", "--help", "a b"] {
+            XCTAssertEqual(OllamaSetup.pullCommand(model: name), "ollama pull \(OllamaSetup.recommendedModel())", name)
+        }
+    }
 }

@@ -20,7 +20,12 @@ public enum OllamaSetup {
         memoryBytes >> 30 >= 16 ? nil : "Notes need a Mac with 16 GB of memory. This one has less, so writing them may be very slow or fail."
     }
 
-    public static func pullCommand(model: String) -> String { "ollama pull \(model)" }
+    /// The line is made to be pasted into Terminal, and the name comes from a settings file: anything that is not a plain
+    /// model name is replaced by the recommended one.
+    public static func pullCommand(model: String) -> String {
+        let plain = model.range(of: "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$", options: .regularExpression) == model.startIndex..<model.endIndex
+        return "ollama pull \(plain && !model.isEmpty ? model : recommendedModel())"
+    }
 
     /// The Ollama that `Pipeline.chooseSummariser` would use while none answers; nil when the built-in model writes the notes.
     private static func target(_ config: Config) -> (url: String, model: String)? {

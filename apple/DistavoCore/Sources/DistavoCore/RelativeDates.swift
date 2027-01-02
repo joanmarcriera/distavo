@@ -81,7 +81,7 @@ public enum RelativeDates {
     private static let explicitDate: NSRegularExpression = {
         let m = "(?:\(monthNames))\\.?"
         let p = "\\b\\d{1,2}(?:st|nd|rd|th)?(?:\\s+(?:de|of)\\s+|\\s*d['’]|\\s+)\(m)(?![\\p{L}])"
-            + "|(?<![\\p{L}])\(m)\\s+\\d{1,2}\\b"
+            + "|(?<![\\p{L}])\(m)\\s+\\d{1,2}(?:st|nd|rd|th)?\\b"
             + "|(?<![\\p{L}])\(m)\\s+\\d{4}\\b"
             + "|\\b\\d{4}-\\d{2}-\\d{2}\\b"
             + "|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b"

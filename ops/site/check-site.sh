@@ -54,7 +54,7 @@ for lang, rel in pages.items():
         elif not resolve(url, d):
             errors.append("%s: unresolved %s" % (rel, url))
 # Pages without hreflang that still get the link and third-party-load checks.
-for rel in ["ollama-meeting-notes/index.html", "private-ai-mac/index.html", "coaching-transcript/index.html"]:
+for rel in ["ollama-meeting-notes/index.html", "private-ai-mac/index.html", "coaching-transcript/index.html", "consultants/index.html", "ai-note-taker-without-bot/index.html"]:
     p = P(); p.feed(open(os.path.join(root, rel), encoding="utf-8").read()); p.close()
     for tag, url, loads in p.refs:
         if re.match(r"^(https?:)?//", url):

@@ -150,7 +150,7 @@ for edition in Direct Setapp AppStore; do
     # grep FINDS the string early, which used to print "ok" for a binary that contains it.
     STR="$OUT/$edition.strings.txt"
     strings -a "$BIN" >"$STR"
-    grep -qi "lemonsqueezy" "$STR" && fail "AppStore binary mentions lemonsqueezy" || ok "AppStore binary: no Lemon Squeezy donate link"
+    grep -qiE "lemonsqueezy|github\.com/sponsors" "$STR" && fail "AppStore binary has a donate link" || ok "AppStore binary: no donate link"
     grep -q "Run in Terminal" "$STR" && fail "AppStore binary has the Run in Terminal helper" || ok "AppStore binary: no Run in Terminal helper"
   fi
   # Day mode (docs/day-mode.md) ships in the Direct edition only. Every file of Contents/MacOS is read: a
